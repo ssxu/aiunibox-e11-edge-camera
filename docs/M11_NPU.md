@@ -95,6 +95,34 @@ CPU 787.5 ms vs NPU 42.9 ms，约 20 倍提升。
 - 需要交叉编译 Paddle Lite（Android armv7 + NNAdapter + amlogic_npu），并把模型转为 Paddle 格式。
 - 厂商 DDK 库属第三方二进制，按项目约定不分发，仅限设备端研究使用。
 
+### 真机兼容性探测（Paddle Lite generic demo / 芯原 TIM-VX）
+
+官方 `PaddleLite-generic-demo.tar.gz` 自带 `verisilicon_timvx` 设备库（`libtim-vx.so`、
+`libverisilicon_timvx.so`、`libnnadapter.so` 及芯原 SDK 6.4.4.3 的 `libGAL/libOpenVX/
+libNNGPUBinary/libNNVXCBinary` 等），不需要 Amlogic DDK 的 `amlogic_npu` 库。用
+`image_classification_demo`（mobilenet_v1_int8_224_per_layer，`NNADAPTER_DEVICE_NAMES=
+verisilicon_timvx`，Android armeabi-v7a）在 M11 真机运行的结果：
+
+- 库加载、模型解析、算子转换（`ConvertConv2D`）均成功，说明 TIM-VX 栈能识别模型并尝试组网。
+- 执行阶段在 `tim/vx/tensor.cc Init:331` 报 `Create tensor fail!` 并段错误退出。
+- 用设备 `/vendor/lib` 的芯原库替换 SDK 库后，改为 `dlopen` 符号缺失：
+  `cannot locate symbol "gcSetHWCaps" referenced by libOpenVX.so`。设备 `libGAL.so` 与 SDK
+  `libGAL.so` 均无该符号。
+
+结论：**M11 的 galcore 驱动版本低于 SDK 6.4.4.3 的要求（缺少 `gcSetHWCaps` 等新符号），
+当前无法运行芯原 TIM-VX 的 NPU 路径**。官方要求 galcore 驱动 6.4.4.3；本机驱动版本无法直接
+读出（dmesg 受限），但符号缺失是直接证据。要启用该路径，需升级设备 NPU 驱动/固件到 6.4.4.3，
+或改用与设备驱动匹配的旧版芯原 SDK（Paddle Lite 未附带对应版本）。
+
+### 姿态检测模型（Paddle Lite）
+
+官方 generic demo 自带 `keypoint_detection_demo`（PP-TinyPose），含 Android armeabi-v7a
+预编译二进制、`tinypose_128_96` / `tinypose_256_192` 配置，模型
+`tinypose_fp32_128_96` / `tinypose_int8_128_96_per_channel` 可从官方地址下载。PP-TinyPose 是
+PaddleDetection 面向移动端的多人关键点检测模型（COCO AP 50.3），可作为本项目姿态检测的替代
+方案（与 YOLOv8-Pose 相比更贴合 Paddle 生态）。注意它同样受上述 NPU 驱动版本限制；在 CPU
+后端可运行，但不省 CPU。
+
 ## 对主项目的影响
 
 - 不接入 NNAPI delegate，也不引入 RKNN/native 桥接；TFLite Interpreter 使用默认 CPU 路径即可。
