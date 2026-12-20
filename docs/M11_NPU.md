@@ -13,18 +13,30 @@
   - dynamic_range 量化（权重 int8、激活 fp32）：NNAPI 可执行，无告警，速度明显优于 fp32 NNAPI。
   - full integer（全 int8，输入/输出 int8）：NNAPI 在首次推理（warmup）时触发
     `Fatal signal 4 (SIGILL)`，进程崩溃，不可用。
-- **性能**：在可执行的前提下，NNAPI（NPU）仍显著慢于 CPU（XNNPACK）：
+- **性能**：NNAPI 与 CPU 的耗时、以及进程 CPU 时间（`/proc/self/stat` 的 utime+stime，含所有
+  工作线程）实测如下：
 
-  | 模型 | NNAPI (ovx-driver) | CPU (XNNPACK) |
-  | --- | --- | --- |
-  | fp32 (13.4 MB) | 7703.3 ms | 1585.3 ms |
-  | dynamic_range_quant (3.6 MB) | 1782.6 ms | 1549.8 ms |
-  | full_integer_quant (3.6 MB) | SIGILL 崩溃 | 未测（int8 CPU 内核在本机同样会 SIGILL） |
+  | 模型 | NNAPI 耗时 | NNAPI 进程CPU | CPU 耗时 | CPU 进程CPU |
+  | --- | --- | --- | --- | --- |
+  | fp32 (13.4 MB) | 7714.9 ms | **18.0 ms** | 1585.3 ms | 2342.0 ms |
+  | dynamic_range_quant (3.6 MB) | 1710.9 ms | 2290.0 ms | 1552.5 ms | 2342.0 ms |
+  | full_integer_quant (3.6 MB) | SIGILL 崩溃 | - | 未测（int8 内核同样 SIGILL） | - |
 
-- **建议**：M11 端侧推理使用 TFLite **CPU delegate（XNNPACK）**，不要开启 NNAPI。
-  模型可采用 dynamic_range 量化把体积从 13.4 MB 降到 3.6 MB，CPU 耗时基本不变
-  （1549.8 ms vs 1585.3 ms）。`DeviceCapabilities.hasNpu` 应保持 `false`，
-  主项目继续走 CPU 推理路径。
+- **关键判断**：
+  - fp32 模型在 NNAPI 下**确实完全由 NPU 执行**（进程 CPU 仅 18 ms），但 NPU 跑 fp32 极慢，
+    比 CPU 慢约 4.9 倍（7714.9 ms vs 1585.3 ms）。
+  - dynamic_range 量化模型在 NNAPI 下**大部分算子回退到 CPU**（进程 CPU 2290 ms，与纯 CPU 的
+    2342 ms 基本一致），只有少量算子在 NPU 执行；耗时与纯 CPU 相差不大（1710.9 ms vs 1552.5 ms）。
+  - 因此不存在「既比 CPU 快、又把计算搬离 CPU」的 NPU 配置：能真正用 NPU 的 fp32 太慢，
+    能提速的量化模型并没有真正用上 NPU。
+
+- **建议**：
+  - 实时检测场景（哭泣/姿态）使用 TFLite **CPU delegate（XNNPACK）**，不要开启 NNAPI；
+    模型可用 dynamic_range 量化版，体积 13.4 MB→3.6 MB，CPU 耗时略降（1552.5 ms vs 1585.3 ms），
+    内存带宽更低，对 32 位低端设备更友好。
+  - 若某个场景可以接受秒级延迟、且希望把 CPU 让给其它任务（如 0.1 Hz 低频抓拍），
+    可以选用 fp32 + NNAPI（CPU 占用近乎为零），但需接受约 7.7 s/帧。
+  - `DeviceCapabilities.hasNpu` 保持 `false`，主项目默认走 CPU 推理路径。
 
 ## 环境
 
