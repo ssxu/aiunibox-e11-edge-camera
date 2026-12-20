@@ -43,25 +43,37 @@ adb -s $D shell "chmod 0755 /data/local/tmp/bin/mediamtx /data/local/tmp/bin/*.s
 
 # 3) 启动守护（adb 是 root，不需要 su）
 adb -s $D shell "nohup /system/bin/sh /data/local/tmp/bin/service.sh >/data/local/tmp/e11_camera_service.log 2>&1 &"
+
+# 4) 让应用能读取并执行 MediaMTX（自启后由应用拉起）
+adb -s $D shell "chmod 0755 /data/local/tmp/bin"
 ```
 
 ## 验证
 
 ```bash
-curl http://<设备IP>:8080/api/info                 # capabilities 应全部为 false（除 none）
-ffprobe rtsp://<设备IP>:8554/cam                  # 触发按需采集并拉流
-curl http://<设备IP>:8888/cam/index.m3u8          # HLS 播放列表
+# 管理接口需要 HTTP Basic 认证，默认 admin/admin，请在网页修改
+curl -u admin:admin http://<设备IP>:8080/api/info
+# capabilities 应全部为 false；RTSP 同样需要凭据
+ffprobe -rtsp_transport tcp "rtsp://admin:admin@<设备IP>:8554/cam"
 ```
 
-网页控制页：`http://<设备IP>:8080/`（WebRTC/HLS 会自动选择），M11 上云台与灯光区块自动隐藏。
+网页控制页：`http://<设备IP>:8080/`，首次用 admin/admin 登录，登录后可在
+「修改登录凭据」区块设置用户名和密码。
+
+## 自启
+
+- 应用由 `BootReceiver` 在开机后拉起（已实测）。
+- MediaMTX 由应用启动（应用内生成带认证配置后拉起），因此重启后 RTSP/HLS/WebRTC 自动可用。
+- `service.sh` 仍是 root 守护（健康检查/重启）；没有 Magisk 时需手动执行，或按需配置。
 
 ## 限制
 
-- **开机自启**：没有 Magisk 就无法在开机时自动运行守护脚本。需要开机自启的设备请先
-  刷入 Magisk，再把 `service.sh` 放到 `/data/adb/service.d/`；否则每次重启后手动执行
-  第 3 步的命令，或另行配置自启。
-- **API Token**：应用进程不是 root，读不到 root 创建的 `/data/local/tmp/e11-edge-camera/`
-  （0700）。M11 上默认不启用 API Token；如要启用，请让该目录和文件对应用可读
-  （例如 `chmod 0755` 目录、`chmod 0644` token 文件），并知悉这降低了局域网内读取门槛。
-- 云台、LED / IR-CUT / 补光、RKNN NPU 相关功能在 M11 上无硬件基础，接口按“不支持”
-  返回，网页不再显示对应控件；哭声检测、动作检测、事件短片与 Home Assistant 集成不受影响。
+- **开机自启**：应用由 `BootReceiver` 开机拉起，并自动启动 MediaMTX；root 守护
+  `service.sh`（健康检查/重启）仍需手动执行，需要常驻守护时刷入 Magisk 用
+  `/data/adb/service.d/`。
+- **凭据**：管理接口与 RTSP/HLS/WebRTC 均启用 HTTP Basic 认证。默认 `admin/admin`，
+  首次登录后请立即在网页修改；凭据哈希保存在应用私有目录，MediaMTX 需要的明文
+  副本同样存放在应用私有目录。
+- **无端侧识别**：M11 分支已停用姿态/哭声/动作/NPU 检测、事件存储、Bark 通知与
+  事件短片，网页对应区块不再显示；仅保留采集、编码、推流、网页控制与 HA 接入。
+- 云台、LED / IR-CUT / 补光相关功能在 M11 上无硬件基础，网页不显示对应控件。

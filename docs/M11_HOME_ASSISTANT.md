@@ -12,11 +12,12 @@
 
 ```bash
 curl http://<设备IP>:8080/api/info      # 返回 capabilities，M11 上 motor/led/vendorTool/npu 均为 false
-ffprobe rtsp://<设备IP>:8554/cam        # 触发按需采集并出流
+ffprobe -rtsp_transport tcp "rtsp://admin:admin@<设备IP>:8554/cam"   # 触发按需采集并出流
 ```
 
 - API 端口 `8080`，RTSP 端口 `8554`。
-- Token：M11 默认不启用，集成里留空即可。若设备启用鉴权，填部署时生成的 token。
+- 管理接口与 RTSP/HLS/WebRTC 均启用 HTTP Basic 认证，用户名/密码在设备网页修改
+  （默认 `admin` / `admin`，首次登录后请立即修改）。
 - 视频为按需流：HA 开始播放时才采集，无人观看自动待机。
 
 ## 安装集成
@@ -28,7 +29,7 @@ ffprobe rtsp://<设备IP>:8554/cam        # 触发按需采集并出流
    - 设备 IP 或主机名：`<设备IP>`
    - HTTP API 端口：`8080`
    - RTSP 端口：`8554`
-   - API Token：留空（或部署 token）
+   - 用户名 / 密码：设备管理页的登录凭据（默认 `admin` / `admin`）
    - 设备名称：自定（如「M11 看护」）
 4. 提交后建立 1 个设备与若干实体。
 

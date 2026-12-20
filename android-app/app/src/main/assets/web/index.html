@@ -378,7 +378,7 @@
     <div class="video-box" id="videoBox">
       <iframe id="streamFrame" src="" title="实时看护画面" scrolling="no" allow="autoplay; picture-in-picture"></iframe>
       <img class="stream-fallback" id="streamFallback" alt="实时画面低帧率兜底" hidden>
-      <canvas id="poseOverlay" aria-hidden="true"></canvas>
+      <canvas id="poseOverlay" style="display:none" aria-hidden="true"></canvas>
     </div>
   </div>
   <div class="stream-meta">
@@ -421,7 +421,7 @@
     <div class="pan-hint">轻触点动，按住连续调整；方向按画面移动结果标注</div>
   </div>
 
-  <div class="guardian-overview" id="guardianOverview">
+  <div class="guardian-overview" id="guardianOverview" style="display:none">
     <div class="guardian-head">
       <div class="guardian-title">宝宝守护</div>
       <div class="guardian-head-actions">
@@ -466,7 +466,7 @@
     </div>
   </div>
 
-  <div class="section" id="eventCenter">
+  <div class="section" id="eventCenter" style="display:none">
     <div class="event-head">
       <div>
         <div class="section-title">事件解释时间线</div>
@@ -483,7 +483,7 @@
     </div>
   </div>
 
-  <div class="section" id="healthCenter">
+  <div class="section" id="healthCenter" style="display:none">
     <div class="health-head">
       <div>
         <div class="section-title" style="margin-bottom:2px">24 小时健康诊断</div>
@@ -501,10 +501,24 @@
   </div>
 
   <div class="section" id="authSection" style="display:none">
-    <div class="section-title">局域网 API 鉴权</div>
+    <div class="section-title">登录设备</div>
     <div class="ctrl-row">
-      <input type="password" id="apiToken" placeholder="请输入部署时生成的 API Token">
-      <button class="toggle-btn" id="saveToken">连接</button>
+      <input type="text" id="loginUser" placeholder="用户名">
+      <input type="password" id="loginPass" placeholder="密码">
+      <button class="toggle-btn" id="loginBtn">连接</button>
+    </div>
+  </div>
+
+  <div class="section" id="credentialsSection" style="display:none">
+    <div class="section-title">修改登录凭据</div>
+    <div class="ctrl-row">
+      <input type="text" id="credUser" placeholder="当前用户名">
+      <input type="password" id="credPass" placeholder="当前密码">
+    </div>
+    <div class="ctrl-row">
+      <input type="text" id="newUser" placeholder="新用户名">
+      <input type="password" id="newPass" placeholder="新密码">
+      <button class="toggle-btn" id="saveCredentials">保存</button>
     </div>
   </div>
 
@@ -863,17 +877,20 @@ async function initVideoStream() {
 }
 
 // ===== API =====
-const tokenKey = 'e11_api_token';
-let apiToken = sessionStorage.getItem(tokenKey) || '';
+const basicKey = 'e11_basic_auth';
+let basicAuth = sessionStorage.getItem(basicKey) || '';
 function authHeaders() {
-  return apiToken ? { 'Authorization': `Bearer ${apiToken}` } : {};
+  return basicAuth ? { 'Authorization': `Basic ${basicAuth}` } : {};
+}
+function encodeBasic(user, pass) {
+  return btoa(unescape(encodeURIComponent(`${user}:${pass}`)));
 }
 async function api(path) {
   try {
     const r = await fetch(path, { headers: authHeaders(), cache: 'no-store' });
     if (r.status === 401) {
       $('authSection').style.display = 'block';
-      toast('请输入 API Token');
+      toast('请输入用户名和密码');
       return null;
     }
     return await r.json();
@@ -885,6 +902,7 @@ async function api(path) {
 async function applyCapabilities() {
   const j = await api('/api/info');
   if (!j || !j.capabilities) return;
+  if (basicAuth && $('credentialsSection')) $('credentialsSection').style.display = 'block';
   if (j.capabilities.motor === false && $('panControls')) {
     $('panControls').style.display = 'none';
   }
@@ -896,11 +914,28 @@ async function applyCapabilities() {
 initVideoStream();
 applyCapabilities();
 
-$('saveToken').addEventListener('click', () => {
-  apiToken = $('apiToken').value.trim();
-  sessionStorage.setItem(tokenKey, apiToken);
+$('loginBtn').addEventListener('click', () => {
+  basicAuth = encodeBasic($('loginUser').value.trim(), $('loginPass').value);
+  sessionStorage.setItem(basicKey, basicAuth);
   $('authSection').style.display = 'none';
   refreshStatus();
+  applyCapabilities();
+});
+
+$('saveCredentials').addEventListener('click', async () => {
+  const currentUser = encodeURIComponent($('credUser').value.trim());
+  const currentPass = encodeURIComponent($('credPass').value);
+  const newUser = encodeURIComponent($('newUser').value.trim());
+  const newPass = encodeURIComponent($('newPass').value);
+  const j = await api(`/api/credentials?currentUser=${currentUser}&currentPass=${currentPass}&newUser=${newUser}&newPass=${newPass}`);
+  if (j && j.ok) {
+    basicAuth = encodeBasic($('newUser').value.trim(), $('newPass').value);
+    sessionStorage.setItem(basicKey, basicAuth);
+    toast('凭据已更新，正在重新连接');
+    setTimeout(() => window.location.reload(), 800);
+  } else {
+    toast('凭据修改失败，请检查当前用户名密码');
+  }
 });
 
 $('refreshPage').addEventListener('click', () => {

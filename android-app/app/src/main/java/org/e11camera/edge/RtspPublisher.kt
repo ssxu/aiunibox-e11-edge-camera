@@ -26,7 +26,9 @@ class RtspPublisher(
     private val encoder: H264Encoder,
     private val host: String = "127.0.0.1",
     private val port: Int = 8554,
-    private val path: String = "cam"
+    private val path: String = "cam",
+    private val username: String = "",
+    private val password: String = "",
 ) {
     companion object {
         private const val TAG = "RtspPublisher"
@@ -246,6 +248,11 @@ class RtspPublisher(
             append(request).append("\r\n")
             append("CSeq: ").append(cseq).append("\r\n")
             append("User-Agent: AIUniBOXE11EdgeCamera\r\n")
+            if (username.isNotEmpty()) {
+                val token = java.util.Base64.getEncoder()
+                    .encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
+                append("Authorization: Basic ").append(token).append("\r\n")
+            }
             when {
                 extra.isEmpty() -> append("\r\n")
                 // extra 已包含“头部 + 空行 + 正文”，正文后不能再附加空请求。

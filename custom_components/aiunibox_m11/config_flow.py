@@ -7,7 +7,7 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant import config_entries
-from homeassistant.const import CONF_HOST, CONF_NAME
+from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -20,7 +20,6 @@ from .api import (
 from .const import (
     CONF_API_PORT,
     CONF_RTSP_PORT,
-    CONF_TOKEN,
     DEFAULT_API_PORT,
     DEFAULT_NAME,
     DEFAULT_RTSP_PORT,
@@ -41,7 +40,8 @@ def _schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
                 CONF_RTSP_PORT,
                 default=values.get(CONF_RTSP_PORT, DEFAULT_RTSP_PORT),
             ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
-            vol.Optional(CONF_TOKEN, default=values.get(CONF_TOKEN, "")): str,
+            vol.Required(CONF_USERNAME, default=values.get(CONF_USERNAME, "")): str,
+            vol.Required(CONF_PASSWORD, default=values.get(CONF_PASSWORD, "")): str,
             vol.Optional(CONF_NAME, default=values.get(CONF_NAME, DEFAULT_NAME)): str,
         }
     )
@@ -58,7 +58,8 @@ class E11ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data[CONF_HOST].strip(),
             data[CONF_API_PORT],
             data[CONF_RTSP_PORT],
-            data.get(CONF_TOKEN, "").strip(),
+            data[CONF_USERNAME].strip(),
+            data[CONF_PASSWORD],
         )
         info = await client.async_info()
         await client.async_status()
@@ -83,7 +84,7 @@ class E11ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
                 data = dict(user_input)
                 data[CONF_HOST] = data[CONF_HOST].strip()
-                data[CONF_TOKEN] = data.get(CONF_TOKEN, "").strip()
+                data[CONF_USERNAME] = data[CONF_USERNAME].strip()
                 title = data.pop(CONF_NAME, DEFAULT_NAME).strip() or DEFAULT_NAME
                 return self.async_create_entry(title=title, data=data)
 
@@ -108,7 +109,11 @@ class E11ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
-            updated = {**entry.data, CONF_TOKEN: user_input.get(CONF_TOKEN, "").strip()}
+            updated = {
+                **entry.data,
+                CONF_USERNAME: user_input.get(CONF_USERNAME, "").strip(),
+                CONF_PASSWORD: user_input.get(CONF_PASSWORD, ""),
+            }
             try:
                 await self._validate(updated)
             except E11AuthenticationError:
@@ -120,7 +125,12 @@ class E11ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema({vol.Required(CONF_TOKEN): str}),
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_USERNAME): str,
+                    vol.Required(CONF_PASSWORD): str,
+                }
+            ),
             errors=errors,
         )
 
@@ -143,7 +153,7 @@ class E11ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_mismatch()
                 data = dict(user_input)
                 data[CONF_HOST] = data[CONF_HOST].strip()
-                data[CONF_TOKEN] = data.get(CONF_TOKEN, "").strip()
+                data[CONF_USERNAME] = data[CONF_USERNAME].strip()
                 title = data.pop(CONF_NAME, entry.title).strip() or entry.title
                 self.hass.config_entries.async_update_entry(entry, title=title)
                 return self.async_update_reload_and_abort(entry, data=data)

@@ -61,12 +61,13 @@ class WebServer(
         }
         return try {
             when {
+                !security.isAuthorized(session) -> unauthorized()
                 uri == "/" || uri == "/index.html" -> serveIndex()
                 uri == "/api/info" -> apiInfo()
+                uri == "/api/credentials" -> apiCredentials(params)
                 uri == HlsProxyPolicy.PUBLIC_CAMERA_PREFIX ||
                     uri.startsWith("${HlsProxyPolicy.PUBLIC_CAMERA_PREFIX}/") ->
                     serveHlsProxy(session)
-                !security.isAuthorized(session) -> unauthorized()
                 uri == "/stream" -> serveMjpeg()
                 uri == "/snapshot" -> serveSnapshot()
                 uri == "/h264" -> serveH264()
@@ -240,7 +241,7 @@ class WebServer(
             upstreamConnection.connectTimeout = 2_000
             upstreamConnection.readTimeout = 20_000
             upstreamConnection.requestMethod = "GET"
-            for (header in listOf("accept", "range", "if-none-match", "if-modified-since", "user-agent")) {
+            for (header in listOf("accept", "authorization", "range", "if-none-match", "if-modified-since", "user-agent")) {
                 session.headers[header]?.let { upstreamConnection.setRequestProperty(header, it) }
             }
 
@@ -1173,6 +1174,26 @@ class WebServer(
             """{"ok":false,"error":"unauthorized"}"""
         ).apply {
             addHeader("Cache-Control", "no-store")
-            addHeader("WWW-Authenticate", "Bearer")
+            addHeader("WWW-Authenticate", "Basic realm=\"AIUniBOX-M11\"")
         }
+
+    /** 读取当前用户名，或在校验当前凭据后更新用户名密码。 */
+    private fun apiCredentials(params: Map<String, String>): Response {
+        val newUser = params["newUser"].orEmpty()
+        if (newUser.isEmpty()) {
+            return json(
+                JSONObject()
+                    .put("ok", true)
+                    .put("username", security.username)
+                    .toString()
+            )
+        }
+        val ok = security.update(
+            params["currentUser"].orEmpty(),
+            params["currentPass"].orEmpty(),
+            newUser,
+            params["newPass"].orEmpty(),
+        )
+        return json(JSONObject().put("ok", ok).toString())
+    }
 }

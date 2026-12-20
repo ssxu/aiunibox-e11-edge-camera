@@ -5,13 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import E11ApiClient, E11AuthenticationError, E11ConnectionError
-from .const import CONF_API_PORT, CONF_RTSP_PORT, CONF_TOKEN
+from .const import CONF_API_PORT, CONF_RTSP_PORT
 from .coordinator import E11DataUpdateCoordinator
 
 PLATFORMS = [
@@ -41,7 +41,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.data[CONF_HOST],
         entry.data[CONF_API_PORT],
         entry.data[CONF_RTSP_PORT],
-        entry.data.get(CONF_TOKEN, ""),
+        entry.data.get(CONF_USERNAME, ""),
+        entry.data.get(CONF_PASSWORD, ""),
     )
     try:
         info = await client.async_info()

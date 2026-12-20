@@ -9,7 +9,8 @@
           "host": "设备 IP 或主机名",
           "api_port": "HTTP API 端口",
           "rtsp_port": "RTSP 端口",
-          "token": "API Token",
+          "username": "用户名",
+          "password": "密码",
           "name": "设备名称"
         }
       },
@@ -26,7 +27,8 @@
           "host": "设备 IP 或主机名",
           "api_port": "HTTP API 端口",
           "rtsp_port": "RTSP 端口",
-          "token": "API Token",
+          "username": "用户名",
+          "password": "密码",
           "name": "设备名称"
         }
       }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 
@@ -28,13 +29,14 @@ class E11ApiClient:
         host: str,
         api_port: int,
         rtsp_port: int,
-        token: str,
+        username: str,
+        password: str,
     ) -> None:
         self._session = session
         self.host = host
         self.api_port = api_port
         self.rtsp_port = rtsp_port
-        self.token = token
+        self._auth = aiohttp.BasicAuth(username, password)
 
     @property
     def base_url(self) -> str:
@@ -43,13 +45,10 @@ class E11ApiClient:
 
     @property
     def rtsp_url(self) -> str:
-        """Return RTSP stream URL."""
-        return f"rtsp://{self.host}:{self.rtsp_port}/cam"
-
-    @property
-    def headers(self) -> dict[str, str]:
-        """Return request authorization headers."""
-        return {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        """Return RTSP stream URL with credentials."""
+        login = quote(self._auth.login, safe="")
+        password = quote(self._auth.password, safe="")
+        return f"rtsp://{login}:{password}@{self.host}:{self.rtsp_port}/cam"
 
     async def _request(
         self,
@@ -63,7 +62,7 @@ class E11ApiClient:
             async with self._session.get(
                 f"{self.base_url}{path}",
                 params=params,
-                headers=self.headers,
+                auth=self._auth,
                 timeout=timeout,
             ) as response:
                 if response.status == 401:

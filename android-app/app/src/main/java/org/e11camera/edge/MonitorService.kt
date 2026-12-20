@@ -35,6 +35,8 @@ class MonitorService : Service() {
         const val ACTION_RESTART_CAMERA = "org.e11camera.edge.RESTART_CAMERA"
         private const val POSTURE_ALERT_COOLDOWN_MS = 5L * 60L * 1_000L
         private const val GUARDIAN_VISION_REFRESH_TIMEOUT_MS = 600L
+        // M11 不启用端侧识别（姿态/哭声/动作/NPU），仅保留采集、编码、推流与网页控制。
+        private const val RECOGNITION_ENABLED = false
 
         @Volatile
         var instance: MonitorService? = null
@@ -72,6 +74,11 @@ class MonitorService : Service() {
     @Volatile private var initializing = false
     @Volatile private var resourcesClosing = true
     private val visionSelfTestRunning = AtomicBoolean(false)
+    private var mediaMtxProcess: Process? = null
+    private var mediaMtxGuard: Thread? = null
+    private val mediaMtxLock = Any()
+    @Volatile private var mediaMtxStopRequested = false
+    private var credentialsStore: CredentialsStore? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -102,42 +109,52 @@ class MonitorService : Service() {
                 state.fillLightLevel = 0
             }.start()
             val m = MotorController(state)
-            val bark = BarkNotifier(state)
-            val eventStore = GuardianEventStore(this)
-            val clipRecorder = EventClipRecorder(eventStore)
             val diagnostics = HealthDiagnostics(this)
-            val poseStats = PoseDiagnosticsStore(this)
-            val microphone = MicrophoneAudioSource(this)
-            microphoneAudioSource = microphone
-            val motion = MotionDetector(s, state, m) {
-                notifyGuardianEvent(
-                    kind = "motion",
-                    title = "宝宝守护：检测到动作",
-                    summary = "画面检测到持续动作"
-                )
-            }
-            val cry = CryDetector(
-                context = this,
-                state = state,
-                microphone = microphone,
-                isLocalPlaybackActive = { false }
-            ) { score ->
-                notifyGuardianEvent(
-                    kind = "cry",
-                    title = "宝宝守护：检测到疑似哭声",
-                    summary = "本地音频模型检测到哭声候选，匹配分 ${"%.0f".format(score * 100)}%",
-                    cryScore = score
-                )
-            }
-            val npu = NpuDetector(this, s, state) { previous, current, observation ->
-                recordSupervisionTransition(previous, current, observation)
-            }
-            val pose = PoseDetector(this, s, state, poseStats) { transition, snapshot ->
-                handlePostureTransition(transition, snapshot)
+            if (RECOGNITION_ENABLED) {
+                val bark = BarkNotifier(state)
+                val eventStore = GuardianEventStore(this)
+                val microphone = MicrophoneAudioSource(this)
+                microphoneAudioSource = microphone
+                motionDetector = MotionDetector(s, state, m) {
+                    notifyGuardianEvent(
+                        kind = "motion",
+                        title = "宝宝守护：检测到动作",
+                        summary = "画面检测到持续动作"
+                    )
+                }
+                cryDetector = CryDetector(
+                    context = this,
+                    state = state,
+                    microphone = microphone,
+                    isLocalPlaybackActive = { false }
+                ) { score ->
+                    notifyGuardianEvent(
+                        kind = "cry",
+                        title = "宝宝守护：检测到疑似哭声",
+                        summary = "本地音频模型检测到哭声候选，匹配分 ${"%.0f".format(score * 100)}%",
+                        cryScore = score
+                    )
+                }
+                npuDetector = NpuDetector(this, s, state) { previous, current, observation ->
+                    recordSupervisionTransition(previous, current, observation)
+                }
+                val poseStats = PoseDiagnosticsStore(this)
+                poseDiagnostics = poseStats
+                poseDetector = PoseDetector(this, s, state, poseStats) { transition, snapshot ->
+                    handlePostureTransition(transition, snapshot)
+                }
+                barkNotifier = bark
+                guardianEventStore = eventStore
+                eventClipRecorder = EventClipRecorder(eventStore)
             }
 
             // 局域网 HTTP 控制服务。
-            val security = ApiSecurity()
+            val credentials = CredentialsStore(
+                File(filesDir, "credentials.json"),
+                File(filesDir, "mediamtx-auth.json"),
+            )
+            credentialsStore = credentials
+            val security = ApiSecurity(credentials)
             val srv = WebServer(this, s, m, state, security, PORT)
             srv.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             Log.i(TAG, "HTTP 服务已启动，端口 $PORT")
@@ -146,18 +163,11 @@ class MonitorService : Service() {
             motor = m
             deviceState = state
             server = srv
-            motionDetector = motion
-            cryDetector = cry
-            npuDetector = npu
-            poseDetector = pose
-            poseDiagnostics = poseStats
-            barkNotifier = bark
-            guardianEventStore = eventStore
-            eventClipRecorder = clipRecorder
             healthDiagnostics = diagnostics
             resourcesClosing = false
             startedAtMs = System.currentTimeMillis()
             diagnostics.recordServiceStart(startedAtMs)
+            startMediaMtx()
 
             val watcher = ViewerWatcher(
                 markerPath = File(filesDir, "viewer-state/watchers").absolutePath,
@@ -177,9 +187,11 @@ class MonitorService : Service() {
             }
 
             // 宝宝守护：开机若已启用则按实体镜头罩状态恢复。
-            if (state.babyMonitorEnabled) {
+            if (RECOGNITION_ENABLED && state.babyMonitorEnabled) {
                 if (!state.privacyMode) {
-                    startConfiguredGuardianMonitoring(s, clipRecorder, motion, cry, npu, pose)
+                    startConfiguredGuardianMonitoring(
+                        s, eventClipRecorder, motionDetector, cryDetector, npuDetector, poseDetector
+                    )
                 }
             }
 
@@ -255,6 +267,124 @@ class MonitorService : Service() {
         streamer = null
         motor = null
         deviceState = null
+        stopMediaMtx()
+    }
+
+    /** 基于部署模板生成带 Basic 认证的 MediaMTX 配置（publish + read 同一路径）。 */
+    private fun mediaMtxConfigFile(): File? {
+        val template = File("/data/local/tmp/bin/mediamtx.yml")
+        if (!template.canRead()) return null
+        val authFile = File(filesDir, "mediamtx-auth.json")
+        if (!authFile.isFile) return null
+        val auth = try {
+            JSONObject(authFile.readText())
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        val user = auth.optString("user")
+        val pass = auth.optString("pass")
+        if (user.isEmpty() || pass.isEmpty()) return null
+        val out = File(filesDir, "mediamtx.yml")
+        return try {
+            out.writeText(
+                template.readText() + "\n" +
+                    "authMethod: internal\n" +
+                    "authInternalUsers:\n" +
+                    "  - user: ${yamlQuote(user)}\n" +
+                    "    pass: ${yamlQuote(pass)}\n" +
+                    "    ips: []\n" +
+                    "    permissions:\n" +
+                    "      - action: publish\n" +
+                    "        paths: [cam]\n" +
+                    "      - action: read\n" +
+                    "        paths: [cam]\n"
+            )
+            out
+        } catch (e: Exception) {
+            Log.w(TAG, "生成 MediaMTX 认证配置失败", e)
+            null
+        }
+    }
+
+    private fun yamlQuote(value: String): String =
+        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+    /**
+     * 以应用身份启动 MediaMTX，让开机自启后也能对外提供 RTSP/HLS/WebRTC。
+     * 依赖 /data/local/tmp/bin 对应用可读可执行（部署时需 chmod 0755）。
+     */
+    private fun startMediaMtx() {
+        synchronized(mediaMtxLock) {
+            if (mediaMtxProcess != null) return
+            val bin = File("/data/local/tmp/bin")
+            val binary = File(bin, "mediamtx")
+            if (!binary.canExecute()) {
+                Log.w(TAG, "MediaMTX 不可用（bin 目录权限不足或文件缺失），跳过")
+                return
+            }
+            val config = mediaMtxConfigFile() ?: run {
+                Log.w(TAG, "无法生成 MediaMTX 认证配置，跳过")
+                return
+            }
+            val viewers = File(filesDir, "mediamtx-viewers")
+            if (!viewers.isDirectory && !viewers.mkdirs()) {
+                Log.w(TAG, "无法创建 MediaMTX 观看目录")
+                return
+            }
+            // hook 脚本用 E11_MEDIA_GENERATION 判断代次是否有效，缺失会导致 runOnDemand 立即退出。
+            val generation = "app-${SystemClock.elapsedRealtime()}-${(Math.random() * 1_000_000).toInt()}"
+            try {
+                File(viewers, "generation").writeText("$generation\n")
+            } catch (e: Exception) {
+                Log.w(TAG, "写入 MediaMTX generation 失败", e)
+                return
+            }
+            try {
+                val pb = ProcessBuilder(binary.absolutePath, config.absolutePath)
+                pb.directory(bin)
+                pb.environment()["E11_VIEW_DIR"] = viewers.absolutePath
+                pb.environment()["E11_MEDIA_GENERATION"] = generation
+                pb.redirectErrorStream(true)
+                pb.redirectOutput(File(filesDir, "mediamtx.log"))
+                val process = pb.start()
+                mediaMtxProcess = process
+                mediaMtxStopRequested = false
+                Log.i(TAG, "MediaMTX 已启动")
+                val guard = Thread({
+                    while (true) {
+                        try {
+                            val code = process.waitFor()
+                            Log.w(TAG, "MediaMTX 退出 code=$code")
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                        if (mediaMtxStopRequested) break
+                        Thread.sleep(3000)
+                        if (mediaMtxStopRequested) break
+                        synchronized(mediaMtxLock) { mediaMtxProcess = null }
+                        startMediaMtx()
+                    }
+                }, "mediamtx-guard")
+                guard.isDaemon = true
+                mediaMtxGuard = guard
+                guard.start()
+            } catch (e: Exception) {
+                Log.w(TAG, "MediaMTX 启动失败", e)
+                mediaMtxProcess = null
+            }
+        }
+    }
+
+    private fun stopMediaMtx() {
+        synchronized(mediaMtxLock) {
+            mediaMtxStopRequested = true
+            mediaMtxProcess?.let { p ->
+                try { p.destroy() } catch (_: Exception) { }
+            }
+            mediaMtxProcess = null
+            mediaMtxGuard?.interrupt()
+            mediaMtxGuard = null
+        }
     }
 
     private inline fun cleanupSafely(name: String, action: () -> Unit) {
@@ -426,7 +556,7 @@ class MonitorService : Service() {
             videoDemand.touch(SystemClock.elapsedRealtime())
         }
         reconcileVideoRuntime()
-        if (!enabled && state.babyMonitorEnabled) startConfiguredGuardianMonitoring(s)
+        if (RECOGNITION_ENABLED && !enabled && state.babyMonitorEnabled) startConfiguredGuardianMonitoring(s)
         return true
     }
 
@@ -440,7 +570,7 @@ class MonitorService : Service() {
         stopGuardianMonitoring()
         if (enabled && !state.privacyMode) videoDemand.touch(SystemClock.elapsedRealtime()) else videoDemand.clear()
         reconcileVideoRuntime()
-        if (state.babyMonitorEnabled && !state.privacyMode) startConfiguredGuardianMonitoring(s)
+        if (RECOGNITION_ENABLED && state.babyMonitorEnabled && !state.privacyMode) startConfiguredGuardianMonitoring(s)
         return true
     }
 
@@ -1292,6 +1422,18 @@ class MonitorService : Service() {
         }
     }
 
+    /** 读取 MediaMTX 明文凭据（由 CredentialsStore 同步写入）。 */
+    private fun mediaCredentials(): Pair<String, String> {
+        val f = File(filesDir, "mediamtx-auth.json")
+        if (!f.isFile) return Pair("", "")
+        return try {
+            val obj = JSONObject(f.readText())
+            Pair(obj.optString("user"), obj.optString("pass"))
+        } catch (_: Throwable) {
+            Pair("", "")
+        }
+    }
+
     @Synchronized
     private fun startEncoderConsumers(s: CameraStreamer, encoder: H264Encoder) {
         // 内置 RTSP 直推：使用 MediaCodec 原始 PTS，避免裸流经过
@@ -1299,7 +1441,8 @@ class MonitorService : Service() {
         if (resourcesClosing || healthScheduler.isShutdown || streamer !== s || s.currentStreamingEncoder !== encoder || !videoRuntimeMode.needsVideo ||
             deviceState?.captureEnabled != true || deviceState?.privacyMode != false) return
         rtspPublisher?.stop()
-        val pub = RtspPublisher(encoder, path = "cam")
+        val (mediaUser, mediaPass) = mediaCredentials()
+        val pub = RtspPublisher(encoder, path = "cam", username = mediaUser, password = mediaPass)
         pub.start()
         rtspPublisher = pub
         if (GuardianModePolicy.clipEnabled(guardianOperatingMode())) {
