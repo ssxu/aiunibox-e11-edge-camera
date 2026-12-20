@@ -111,7 +111,10 @@ RK3566 的 CPU、GPU、NPU 和多媒体能力以[瑞芯微官方 RK3566 规格�
 `m11-port`：采集、硬编、RTSP/WebRTC/HLS、网页控制页、哭声检测与事件链路可正常使用；云台、
 LED/IR-CUT/补光与 RKNN NPU 因硬件缺失自动停用，网页隐藏对应控件。该分支仅构建 32 位 APK，
 部署脚本改用设备自带 toybox（nc + mkdir 锁），完整改造记录见
-[M11 移植记录](docs/M11_PORT.md) 与 [M11 部署说明](deploy/m11/README.md)。
+[M11 移植记录](docs/M11_PORT.md) 与 [M11 部署说明](deploy/m11/README.md)。真机 NPU 探针结论：
+芯原 ovx-driver 的 NNAPI 可执行 fp32/dynamic_range 模型，但慢于 CPU，且全 int8 模型触发
+SIGILL 崩溃，因此端侧推理走 TFLite CPU（XNNPACK），见
+[M11 NPU 与 NNAPI 检测](docs/M11_NPU.md)。
 
 ### 硬件控制边界
 
