@@ -776,7 +776,7 @@ class NpuDetector(
         val previousSupervision = supervision.state
         val currentSupervision = supervision.push(observation, now)
         if (recentDetections.size == ENTER_WINDOW) recentDetections.removeFirst()
-        recentDetections.addLast(detected)
+        recentDetections.add(detected)
 
         if (detected) {
             val best = boxes.maxByOrNull { it[4] } ?: return

@@ -148,7 +148,7 @@ class EventClipRecorder(
     private fun onFrame(frame: EncodedFrame) {
         val now = System.currentTimeMillis()
         synchronized(lock) {
-            ring.addLast(BufferedFrame(frame, now))
+            ring.add(BufferedFrame(frame, now))
             ringBytes += frame.data.size
             while (ring.isNotEmpty() &&
                 (now - ring.first().receivedAtMs > PRE_ROLL_MS || ringBytes > MAX_RING_BYTES)

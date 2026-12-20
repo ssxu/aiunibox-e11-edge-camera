@@ -376,7 +376,7 @@ class CryDetector(
             if (!inCryEpisode) {
                 inCryEpisode = true
                 synchronized(events) {
-                    events.addLast(now)
+                    events.add(now)
                     while (events.size > HISTORY_LIMIT) events.removeFirst()
                 }
                 Log.i(TAG, "检测到哭声，立即触发（score=${"%.2f".format(cry)}）")

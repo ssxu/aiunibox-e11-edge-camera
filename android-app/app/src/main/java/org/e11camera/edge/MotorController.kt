@@ -49,6 +49,7 @@ class MotorController(
         speedIn: Int,
         positiveDelta: Boolean
     ): Boolean {
+        if (!DeviceCapabilities.hasMotor) return false
         if (exec.isShutdown || pendingActions.get() >= MAX_PENDING_ACTIONS) {
             Log.w(TAG, "电机队列已满或控制器已关闭，忽略请求")
             return false
@@ -88,8 +89,9 @@ class MotorController(
         return if (delta > 0) turnLeft(delta, speed) else turnRight(-delta, speed)
     }
 
-    /** 读取传感器位置数据 */
-    fun getPosition(): String = ShellUtil.execSu("$TEST_BIN -g")
+    /** 读取传感器位置数据；无厂商工具时返回空。 */
+    fun getPosition(): String =
+        if (DeviceCapabilities.hasVendorTool) ShellUtil.execSu("$TEST_BIN -g") else ""
 
     fun isBusy(): Boolean = pendingActions.get() > 0
 

@@ -370,7 +370,7 @@
 <body>
 <div class="wrap">
   <div class="page-toolbar">
-    <div class="page-title">AIUniBOX-E11 看护画面</div>
+    <div class="page-title">AIUniBOX-M11 看护画面</div>
     <button class="refresh-page" id="captureToggle" type="button" disabled>读取采集状态…</button>
     <button class="refresh-page" id="refreshPage" type="button">↻ 刷新页面</button>
   </div>
@@ -509,7 +509,7 @@
   </div>
 
   <!-- 灯光 -->
-  <div class="section">
+  <div class="section" id="lightsSection">
     <div class="section-title">灯光与夜视</div>
 
     <div class="ctrl-row">
@@ -882,7 +882,19 @@ async function api(path) {
     return null;
   }
 }
+async function applyCapabilities() {
+  const j = await api('/api/info');
+  if (!j || !j.capabilities) return;
+  if (j.capabilities.motor === false && $('panControls')) {
+    $('panControls').style.display = 'none';
+  }
+  const lightHardware = j.capabilities.led === true || j.capabilities.vendorTool === true;
+  if (!lightHardware && $('lightsSection')) {
+    $('lightsSection').style.display = 'none';
+  }
+}
 initVideoStream();
+applyCapabilities();
 
 $('saveToken').addEventListener('click', () => {
   apiToken = $('apiToken').value.trim();

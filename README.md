@@ -105,6 +105,14 @@ GitHub Actions 仅验证源码是否可以编译，不上传 APK 或其他构建
 
 RK3566 的 CPU、GPU、NPU 和多媒体能力以[瑞芯微官方 RK3566 规格页](https://www.rock-chips.com/a/en/products/RK35_Series/2021/0113/1274.html)为准。表中设备接口、步数和速度是对当前样机的观察值，其他固件或硬件批次可能不同。
 
+### AIUniBOX-M11（m11-port 分支）
+
+项目已有面向 **AIUniBOX-M11**（晶晨 S905L3AP-B，Android 9 / API 28 / armeabi-v7a）的移植分支
+`m11-port`：采集、硬编、RTSP/WebRTC/HLS、网页控制页、哭声检测与事件链路可正常使用；云台、
+LED/IR-CUT/补光与 RKNN NPU 因硬件缺失自动停用，网页隐藏对应控件。该分支仅构建 32 位 APK，
+部署脚本改用设备自带 toybox（nc + mkdir 锁），完整改造记录见
+[M11 移植记录](docs/M11_PORT.md) 与 [M11 部署说明](deploy/m11/README.md)。
+
 ### 硬件控制边界
 
 - 项目会调用设备本地已有的 `/vendor/bin/hw/ipcamera_test`，但**不包含、不复制也不分发**该厂商程序。

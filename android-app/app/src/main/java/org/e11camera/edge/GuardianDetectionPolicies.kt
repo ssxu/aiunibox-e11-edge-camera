@@ -23,7 +23,7 @@ class CryTemporalPolicy(
         val normalizedScore = score.coerceAtLeast(0f)
         val strong = normalizedScore >= threshold
         val weak = normalizedScore >= threshold * weakThresholdRatio.coerceIn(0f, 1f)
-        weakVotes.addLast(weak)
+        weakVotes.add(weak)
         while (weakVotes.size > voteWindow.coerceAtLeast(1)) weakVotes.removeFirst()
         val required = weakVotesRequired.coerceAtLeast(1)
         return strong || (weakVotes.size >= required && weakVotes.count { it } >= required)

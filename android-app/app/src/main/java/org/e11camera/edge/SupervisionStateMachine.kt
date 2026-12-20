@@ -61,7 +61,7 @@ class SupervisionStateMachine(
     }
 
     private fun pushVote(queue: ArrayDeque<Boolean>, value: Boolean) {
-        queue.addLast(value)
+        queue.add(value)
         while (queue.size > voteWindow) queue.removeFirst()
     }
 }

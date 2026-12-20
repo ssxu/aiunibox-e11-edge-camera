@@ -160,7 +160,7 @@ internal class PostureStateMachine(
 
     fun push(label: PostureLabel): PostureTransition? {
         if (history.size == windowSize) history.removeFirst()
-        history.addLast(label)
+        history.add(label)
         if (history.size < confirmVotes) return null
 
         val candidate = PostureLabel.values()

@@ -28,7 +28,7 @@ class TriggerStateMachine(
     /** 推入一个采样，返回 true 表示这次 push 触发了上升沿。 */
     @Synchronized
     fun push(active: Boolean): Boolean {
-        window.addLast(active)
+        window.add(active)
         while (window.size > quietReset) window.removeFirst()
         if (!isActive) {
             val recent = window.toList().takeLast(triggerWindow)

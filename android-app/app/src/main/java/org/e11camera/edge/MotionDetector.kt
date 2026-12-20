@@ -129,7 +129,7 @@ class MotionDetector(
             val ref = reference
             if (ref == null) {
                 reference = gray
-                lagFrames.addLast(gray)
+                lagFrames.add(gray)
                 return
             }
             val roi = decodeRoi()
@@ -140,7 +140,7 @@ class MotionDetector(
                 0.0
             }
             reference = gray
-            lagFrames.addLast(gray)
+            lagFrames.add(gray)
             while (lagFrames.size > LAG_HISTORY_LIMIT) lagFrames.removeFirst()
             val threshold = RATIO_THRESHOLDS[state.babySensitivity.coerceIn(0, 2)]
             val signal = MotionSignalPolicy.evaluate(shortRatio, lagRatio, threshold)
@@ -153,7 +153,7 @@ class MotionDetector(
             if (!wasActive && isActive && (regularRising || fastRising)) {
                 val now = System.currentTimeMillis()
                 synchronized(events) {
-                    events.addLast(now)
+                    events.add(now)
                     while (events.size > HISTORY_LIMIT) events.removeFirst()
                 }
                 // 触发瞬间请求 I 帧，让此刻进来的观看者立刻出画面。

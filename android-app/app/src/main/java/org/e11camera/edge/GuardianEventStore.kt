@@ -467,7 +467,7 @@ class GuardianEventStore(context: Context) {
     private fun addLocked(event: GuardianEventEntry): GuardianEventEntry {
         events.add(0, event)
         while (events.size > MAX_EVENTS) {
-            val removed = events.removeLast()
+            val removed = events.removeAt(events.lastIndex)
             removed.clipFileName?.let { safeClipFile(it)?.delete() }
         }
         persistLocked()

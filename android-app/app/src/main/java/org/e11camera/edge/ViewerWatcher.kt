@@ -67,10 +67,13 @@ class ViewerWatcher(
                 }
                 if (count > MAX_MARKER_BYTES) "" else String(bytes, 0, count, Charsets.US_ASCII)
             }
-            ViewerMarkerPolicy.isWatching(text, SystemClock.elapsedRealtime())
-        } catch (e: Exception) {
+            // 部署脚本经 /api/info 获取同一基准后写入时间戳；这里必须用
+            // SystemClock.elapsedRealtime() 判定，二者才代表同一个时钟。
+            val activeNow = ViewerMarkerPolicy.isWatching(text, SystemClock.elapsedRealtime())
+            activeNow
+        } catch (e: Throwable) {
             // 缺失、不可读和格式错误都必须撤销 watching=true，而不能保留旧值。
-            Log.w(TAG, "观看状态租约不可读: ${e.javaClass.simpleName}")
+            Log.w(TAG, "观看状态租约不可读: ${e.javaClass.simpleName}", e)
             false
         }
         publish(active)
@@ -99,7 +102,8 @@ class ViewerWatcher(
         Os.chmod(directory.absolutePath, OsConstants.S_IRWXU)
         if (!marker.exists()) marker.createNewFile()
         Os.chmod(marker.absolutePath, OsConstants.S_IRUSR or OsConstants.S_IWUSR)
-        observer = object : FileObserver(directory, OBSERVER_EVENTS) {
+        // Android 9（API 28）只有 String 构造器；File 构造器是 API 29 才加入的。
+        observer = object : FileObserver(directory.absolutePath, OBSERVER_EVENTS) {
             override fun onEvent(event: Int, path: String?) {
                 if (stopped.get()) return
                 if (event and (DELETE_SELF or MOVE_SELF) != 0) observerInvalidated.set(true)

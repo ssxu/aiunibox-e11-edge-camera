@@ -13,7 +13,10 @@ class ApiSecurity(
     private val tokenPath: String = "/data/local/tmp/e11-edge-camera/api_token"
 ) {
     val token: String by lazy {
-        ShellUtil.execSu("cat $tokenPath 2>/dev/null").trim()
+        // 设备没有 su（如 M11）时 ShellUtil 返回 ERROR 前缀，不能当成 token，
+        // 否则会误启用鉴权并把所有请求判为未授权。
+        val raw = ShellUtil.execSu("cat $tokenPath 2>/dev/null").trim()
+        if (raw.isEmpty() || raw.startsWith("ERROR:")) "" else raw.substringBefore('\n').trim()
     }
 
     val isEnabled: Boolean

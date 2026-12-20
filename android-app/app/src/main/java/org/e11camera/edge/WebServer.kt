@@ -716,12 +716,22 @@ class WebServer(
         return json(
             JSONObject()
                 .put("ok", true)
-                .put("name", "AIUniBOX-E11 Edge Camera")
+                .put("name", "AIUniBOX-M11 Edge Camera")
                 .put("model", android.os.Build.MODEL)
                 .put("deviceId", id)
                 .put("apiVersion", 11)
                 .put("appVersion", BuildConfig.VERSION_NAME)
                 .put("authRequired", security.isEnabled)
+                // 部署脚本写观看标记时取同一基准，避免跨 shell/app 的时钟差异。
+                .put("elapsedMs", android.os.SystemClock.elapsedRealtime())
+                .put(
+                    "capabilities",
+                    JSONObject()
+                        .put("motor", DeviceCapabilities.hasMotor)
+                        .put("led", DeviceCapabilities.hasSysfsLeds)
+                        .put("vendorTool", DeviceCapabilities.hasVendorTool)
+                        .put("npu", DeviceCapabilities.hasNpu)
+                )
                 .toString()
         )
     }

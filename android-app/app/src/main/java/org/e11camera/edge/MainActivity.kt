@@ -164,7 +164,7 @@ private fun AppScreen(
         )
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "AIUniBOX-E11 Edge Camera",
+            text = "AIUniBOX-M11 Edge Camera",
             fontSize = 26.sp,
             fontWeight = FontWeight.Bold
         )
@@ -259,7 +259,7 @@ private fun AppScreen(
         Spacer(Modifier.height(16.dp))
         Text(
             if (serviceRunning) "监控服务正在运行，关闭此页面不会停止监控"
-            else "首次转动云台会请求 root 授权（Magisk），请勾选「记住」",
+            else "M11 无云台与 LED 硬件节点，控制页会自动隐藏对应功能",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

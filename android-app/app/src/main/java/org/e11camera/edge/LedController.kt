@@ -22,6 +22,7 @@ object LedController {
     /** 相机 HAL 打开时可能恢复默认补光亮度，重新应用用户选择（初始为关闭）。 */
     @Synchronized
     fun restoreRequestedLights() {
+        if (!DeviceCapabilities.hasSysfsLeds) return
         val levels = allLeds.associateWith { name ->
             if (name == "camera") requestedCameraLevel else knownLevels[name] ?: 0
         }
@@ -40,6 +41,7 @@ object LedController {
      *  先解绑自动触发器，再写亮度，避免心跳或存储活动重新点亮。 */
     @Synchronized
     fun setLed(name: String, level: Int): Boolean {
+        if (!DeviceCapabilities.hasSysfsLeds) return false
         if (name !in allLeds) return false
         val l = level.coerceIn(0, 255)
         if (name == "camera") requestedCameraLevel = l
@@ -51,6 +53,7 @@ object LedController {
     /** 读取 LED 当前亮度；与用户写入共享锁，防止旧读取覆盖关灯选择。 */
     @Synchronized
     fun getLed(name: String): Int {
+        if (!DeviceCapabilities.hasSysfsLeds) return 0
         if (name !in allLeds) return 0
         knownLevels[name]?.let { return it }
         val out = ShellUtil.execSu("cat /sys/class/leds/$name/brightness")
@@ -70,12 +73,14 @@ object LedController {
 
     /** IR-CUT 开关：on=true 切到夜视（移除红外滤光片） */
     fun setIrcut(on: Boolean) {
+        if (!DeviceCapabilities.hasVendorTool) return
         ShellUtil.execSu("/vendor/bin/hw/ipcamera_test -i ${if (on) 1 else 0}")
     }
 
     /** 补光灯亮度 0~255（通过 ipcamera_test） */
     @Synchronized
     fun setFillLight(level: Int) {
+        if (!DeviceCapabilities.hasVendorTool) return
         val l = level.coerceIn(0, 255)
         ShellUtil.execSu("/vendor/bin/hw/ipcamera_test -l $l")
         requestedCameraLevel = l
@@ -84,6 +89,7 @@ object LedController {
 
     /** 场景模式：0=日间, 1=夜间, 2=自动 */
     fun setSceneMode(mode: Int) {
+        if (!DeviceCapabilities.hasVendorTool) return
         ShellUtil.execSu("/vendor/bin/hw/ipcamera_test -m ${mode.coerceIn(0, 2)}")
     }
 }

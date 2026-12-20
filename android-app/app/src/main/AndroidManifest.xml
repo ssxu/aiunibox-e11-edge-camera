@@ -16,7 +16,7 @@
     <application
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
-        android:label="AIUniBOX-E11 Edge Camera"
+        android:label="AIUniBOX-M11 Edge Camera"
         android:supportsRtl="true"
         android:icon="@android:drawable/ic_menu_camera"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
