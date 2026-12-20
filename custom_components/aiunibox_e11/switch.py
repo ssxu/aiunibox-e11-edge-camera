@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import E11RuntimeData
-from .entity import E11Entity
+from .entity import E11Entity, supports
 
 
 async def async_setup_entry(
@@ -18,7 +18,10 @@ async def async_setup_entry(
 ) -> None:
     """Set up privacy and IR-CUT switches."""
     runtime = entry.runtime_data
-    async_add_entities([E11PrivacySwitch(runtime), E11IrcutSwitch(runtime)])
+    entities = [E11PrivacySwitch(runtime)]
+    if supports(runtime, "vendorTool"):
+        entities.append(E11IrcutSwitch(runtime))
+    async_add_entities(entities)
 
 
 class E11PrivacySwitch(E11Entity, SwitchEntity):

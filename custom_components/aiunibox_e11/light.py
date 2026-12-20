@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import E11RuntimeData
-from .entity import E11Entity
+from .entity import E11Entity, supports
 
 
 async def async_setup_entry(
@@ -25,6 +25,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up fill and RGB lights."""
     runtime = entry.runtime_data
+    if not supports(runtime, "led"):
+        return
     async_add_entities([E11FillLight(runtime), E11StatusLight(runtime)])
 
 

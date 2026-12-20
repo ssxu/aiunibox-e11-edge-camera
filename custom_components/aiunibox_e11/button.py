@@ -12,7 +12,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import E11RuntimeData
 from .const import DEFAULT_SPEED, DEFAULT_STEP_ANGLE
-from .entity import E11Entity
+from .entity import E11Entity, supports
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,8 +51,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up E11 buttons."""
+    runtime = entry.runtime_data
+    if not supports(runtime, "motor"):
+        return
     async_add_entities(
-        E11Button(entry.runtime_data, description) for description in DESCRIPTIONS
+        E11Button(runtime, description) for description in DESCRIPTIONS
     )
 
 

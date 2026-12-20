@@ -1,10 +1,10 @@
 {
-  "title": "AIUniBOX-E11 边缘摄像头",
+  "title": "AIUniBOX 边缘摄像头",
   "config": {
     "step": {
       "user": {
-        "title": "连接 AIUniBOX-E11",
-        "description": "输入中屏的局域网地址和部署时生成的 API Token。",
+        "title": "连接 AIUniBOX 设备",
+        "description": "输入设备的局域网地址和部署时生成的 API Token。",
         "data": {
           "host": "设备 IP 或主机名",
           "api_port": "HTTP API 端口",
@@ -21,7 +21,7 @@
         }
       },
       "reconfigure": {
-        "title": "重新配置 AIUniBOX-E11",
+        "title": "重新配置 AIUniBOX 设备",
         "data": {
           "host": "设备 IP 或主机名",
           "api_port": "HTTP API 端口",

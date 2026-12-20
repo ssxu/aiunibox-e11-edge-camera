@@ -10,7 +10,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import E11RuntimeData
-from .entity import E11Entity
+from .entity import E11Entity, supports
 
 
 async def async_setup_entry(
@@ -20,7 +20,11 @@ async def async_setup_entry(
 ) -> None:
     """Set up position and uptime sensors."""
     runtime = entry.runtime_data
-    async_add_entities([E11PanPosition(runtime), E11Uptime(runtime)])
+    entities = []
+    if supports(runtime, "motor"):
+        entities.append(E11PanPosition(runtime))
+    entities.append(E11Uptime(runtime))
+    async_add_entities(entities)
 
 
 class E11PanPosition(E11Entity, SensorEntity):

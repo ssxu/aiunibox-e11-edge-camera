@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import E11RuntimeData
-from .entity import E11Entity
+from .entity import E11Entity, supports
 
 OPTIONS = ("日间", "夜间", "自动")
 
@@ -19,7 +19,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the scene selector."""
-    async_add_entities([E11SceneSelect(entry.runtime_data)])
+    runtime = entry.runtime_data
+    if not supports(runtime, "vendorTool"):
+        return
+    async_add_entities([E11SceneSelect(runtime)])
 
 
 class E11SceneSelect(E11Entity, SelectEntity):

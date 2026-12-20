@@ -9,6 +9,17 @@ from . import E11RuntimeData
 from .const import DOMAIN
 
 
+def supports(runtime: E11RuntimeData, capability: str) -> bool:
+    """Report whether the device exposes a hardware capability.
+
+    Older firmware without the ``capabilities`` field keeps every entity.
+    """
+    caps = runtime.info.get("capabilities")
+    if not isinstance(caps, dict):
+        return True
+    return bool(caps.get(capability, True))
+
+
 class E11Entity(CoordinatorEntity):
     """Base entity backed by the status coordinator."""
 
@@ -22,8 +33,8 @@ class E11Entity(CoordinatorEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device_id)},
             manufacturer="AIUniBOX",
-            model=str(runtime.info.get("model", "AIUniBOX-E11")),
-            name="AIUniBOX-E11 Edge Camera",
+            model=str(runtime.info.get("model") or "AIUniBOX Edge Camera"),
+            name=str(runtime.info.get("name") or "AIUniBOX Edge Camera"),
             sw_version=str(runtime.info.get("appVersion", "unknown")),
             configuration_url=runtime.client.base_url,
         )
