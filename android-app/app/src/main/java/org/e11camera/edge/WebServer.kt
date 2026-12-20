@@ -1194,6 +1194,7 @@ class WebServer(
             newUser,
             params["newPass"].orEmpty(),
         )
+        if (ok) MonitorService.instance?.restartMediaMtx()
         return json(JSONObject().put("ok", ok).toString())
     }
 }

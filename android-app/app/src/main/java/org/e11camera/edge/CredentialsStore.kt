@@ -26,6 +26,11 @@ class CredentialsStore(
 
     private val random = SecureRandom()
 
+    init {
+        // 立即加载/生成默认凭据，确保 MediaMTX 启动时能读到。
+        load()
+    }
+
     val username: String
         get() = load().username
 

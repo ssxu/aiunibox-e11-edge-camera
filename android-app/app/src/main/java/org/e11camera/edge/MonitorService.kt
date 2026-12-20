@@ -295,9 +295,9 @@ class MonitorService : Service() {
                     "    ips: []\n" +
                     "    permissions:\n" +
                     "      - action: publish\n" +
-                    "        paths: [cam]\n" +
+                    "        path: cam\n" +
                     "      - action: read\n" +
-                    "        paths: [cam]\n"
+                    "        path: cam\n"
             )
             out
         } catch (e: Exception) {
@@ -315,64 +315,73 @@ class MonitorService : Service() {
      */
     private fun startMediaMtx() {
         synchronized(mediaMtxLock) {
-            if (mediaMtxProcess != null) return
-            val bin = File("/data/local/tmp/bin")
-            val binary = File(bin, "mediamtx")
-            if (!binary.canExecute()) {
-                Log.w(TAG, "MediaMTX 不可用（bin 目录权限不足或文件缺失），跳过")
-                return
-            }
-            val config = mediaMtxConfigFile() ?: run {
-                Log.w(TAG, "无法生成 MediaMTX 认证配置，跳过")
-                return
-            }
-            val viewers = File(filesDir, "mediamtx-viewers")
-            if (!viewers.isDirectory && !viewers.mkdirs()) {
-                Log.w(TAG, "无法创建 MediaMTX 观看目录")
-                return
-            }
-            // hook 脚本用 E11_MEDIA_GENERATION 判断代次是否有效，缺失会导致 runOnDemand 立即退出。
-            val generation = "app-${SystemClock.elapsedRealtime()}-${(Math.random() * 1_000_000).toInt()}"
-            try {
-                File(viewers, "generation").writeText("$generation\n")
-            } catch (e: Exception) {
-                Log.w(TAG, "写入 MediaMTX generation 失败", e)
-                return
-            }
-            try {
-                val pb = ProcessBuilder(binary.absolutePath, config.absolutePath)
-                pb.directory(bin)
-                pb.environment()["E11_VIEW_DIR"] = viewers.absolutePath
-                pb.environment()["E11_MEDIA_GENERATION"] = generation
-                pb.redirectErrorStream(true)
-                pb.redirectOutput(File(filesDir, "mediamtx.log"))
-                val process = pb.start()
-                mediaMtxProcess = process
-                mediaMtxStopRequested = false
-                Log.i(TAG, "MediaMTX 已启动")
-                val guard = Thread({
-                    while (true) {
-                        try {
-                            val code = process.waitFor()
-                            Log.w(TAG, "MediaMTX 退出 code=$code")
-                        } catch (_: InterruptedException) {
-                            break
-                        }
-                        if (mediaMtxStopRequested) break
-                        Thread.sleep(3000)
-                        if (mediaMtxStopRequested) break
-                        synchronized(mediaMtxLock) { mediaMtxProcess = null }
-                        startMediaMtx()
+            if (mediaMtxGuard != null) return
+            mediaMtxStopRequested = false
+            val guard = Thread({
+                while (!mediaMtxStopRequested) {
+                    val process = synchronized(mediaMtxLock) { startMediaMtxProcessLocked() }
+                    if (process == null) break
+                    try {
+                        process.waitFor()
+                        Log.w(TAG, "MediaMTX 退出，3 秒后重启")
+                    } catch (_: InterruptedException) {
+                        break
                     }
-                }, "mediamtx-guard")
-                guard.isDaemon = true
-                mediaMtxGuard = guard
-                guard.start()
-            } catch (e: Exception) {
-                Log.w(TAG, "MediaMTX 启动失败", e)
-                mediaMtxProcess = null
-            }
+                    if (mediaMtxStopRequested) break
+                    Thread.sleep(3000)
+                }
+            }, "mediamtx-guard")
+            guard.isDaemon = true
+            mediaMtxGuard = guard
+            guard.start()
         }
+    }
+
+    private fun startMediaMtxProcessLocked(): Process? {
+        if (mediaMtxProcess != null) return mediaMtxProcess
+        val bin = File("/data/local/tmp/bin")
+        val binary = File(bin, "mediamtx")
+        if (!binary.canExecute()) {
+            Log.w(TAG, "MediaMTX 不可用（bin 目录权限不足或文件缺失），跳过")
+            return null
+        }
+        val config = mediaMtxConfigFile() ?: run {
+            Log.w(TAG, "无法生成 MediaMTX 认证配置，跳过")
+            return null
+        }
+        val viewers = File(filesDir, "mediamtx-viewers")
+        if (!viewers.isDirectory && !viewers.mkdirs()) {
+            Log.w(TAG, "无法创建 MediaMTX 观看目录")
+            return null
+        }
+        // hook 脚本用 E11_MEDIA_GENERATION 判断代次是否有效，缺失会导致 runOnDemand 立即退出。
+        val generation = "app-${SystemClock.elapsedRealtime()}-${(Math.random() * 1_000_000).toInt()}"
+        try {
+            File(viewers, "generation").writeText("$generation\n")
+        } catch (e: Exception) {
+            Log.w(TAG, "写入 MediaMTX generation 失败", e)
+            return null
+        }
+        return try {
+            val pb = ProcessBuilder(binary.absolutePath, config.absolutePath)
+            pb.directory(bin)
+            pb.environment()["E11_VIEW_DIR"] = viewers.absolutePath
+            pb.environment()["E11_MEDIA_GENERATION"] = generation
+            pb.redirectErrorStream(true)
+            pb.redirectOutput(File(filesDir, "mediamtx.log"))
+            val process = pb.start()
+            mediaMtxProcess = process
+            Log.i(TAG, "MediaMTX 已启动")
+            process
+        } catch (e: Exception) {
+            Log.w(TAG, "MediaMTX 启动失败", e)
+            null
+        }
+    }
+
+    fun restartMediaMtx() {
+        stopMediaMtx()
+        synchronized(mediaMtxLock) { startMediaMtx() }
     }
 
     private fun stopMediaMtx() {
