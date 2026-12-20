@@ -30,6 +30,9 @@
   - 因此不存在「既比 CPU 快、又把计算搬离 CPU」的 NPU 配置：能真正用 NPU 的 fp32 太慢，
     能提速的量化模型并没有真正用上 NPU。
 
+- **CPU（XNNPACK）模式实测占用**：dynamic_range 模型单次推理 wall 约 1.7–1.9 s，进程 CPU 时间约
+  2.3 s，平均占用约 1.3 个核（`top` 采样 %CPU 在 102%–182% 波动），4 核系统上约占三分之一的
+  算力。设备本身后台负载较高（system_server 等），耗时有波动。
 - **建议**：
   - 实时检测场景（哭泣/姿态）使用 TFLite **CPU delegate（XNNPACK）**，不要开启 NNAPI；
     模型可用 dynamic_range 量化版，体积 13.4 MB→3.6 MB，CPU 耗时略降（1552.5 ms vs 1585.3 ms），
@@ -73,6 +76,24 @@ F libc    : Fatal signal 4 (SIGILL), code 1 (ILL_ILLOPC), fault addr 0x92147a78
             in tid (...) (Thread-2), pid (...) (org.m11.nnprobe)
 F DEBUG   : #00 pc ... /data/app/org.m11.nnprobe-.../base.apk
 ```
+
+## 其它路径：Paddle Lite + Amlogic NPU DDK
+
+Paddle Lite 官方提供「晶晨 NPU 部署示例」，经 NNAdapter 把 Paddle 算子转成 Amlogic NPU 组网 API，
+底层是晶晨 NPU DDK（`libamlnpu_ddk.so` / `libnnsdk_lite.so` / `libnnrt.so` 等，依赖芯原 galcore
+驱动，建议版本 6.4.4.3）。官方支持芯片为 C308X、A311D、S905D3(Android)，性能示例（S905D3
+Android，1.2 TOPS INT8，全 int8 模型）：mobilenet_v1 CPU 280.5 ms vs NPU 13.4 ms，resnet50
+CPU 787.5 ms vs NPU 42.9 ms，约 20 倍提升。
+
+与本文 TFLite/NNAPI 路径相比，该路径绕开 Android NNAPI HAL、直接对芯原 NPU 组网，理论上能同时
+获得低 CPU 占用与高吞吐。但用于 M11（`ro.soc.model = S905L3AP-B`）需先验证：
+
+- 该型号不在官方支持列表，DDK 预编译库按芯片分目录（a311d / s905d3），无 s905l3 版本；
+  本机 galcore 已加载（`/dev/galcore`、`/sys/module/galcore` 存在），但版本无法直接读取，需实测。
+- YOLOv8-Pose 的算子（SiLU、Resize、Concat、动态形状等）是否在 NNAdapter/Amlogic NPU 支持范围
+  未知，官方示例仅覆盖 MobileNet/ResNet/SSD-MobileNet。
+- 需要交叉编译 Paddle Lite（Android armv7 + NNAdapter + amlogic_npu），并把模型转为 Paddle 格式。
+- 厂商 DDK 库属第三方二进制，按项目约定不分发，仅限设备端研究使用。
 
 ## 对主项目的影响
 
