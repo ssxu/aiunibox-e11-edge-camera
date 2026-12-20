@@ -185,7 +185,11 @@ adb shell "su -c 'printf %s your-random-token > /data/local/tmp/e11-edge-camera/
 
 ## Home Assistant 接入
 
-本仓库包含 `custom_components/aiunibox_e11`，可通过 HACS 自定义仓库安装：
+本仓库包含两个相互独立的 Home Assistant 集成：`custom_components/aiunibox_e11`（E11，含
+云台/灯光等实体）与 `custom_components/aiunibox_m11`（M11，仅视频 + 基础状态/控制，见
+[M11 Home Assistant 接入](docs/M11_HOME_ASSISTANT.md)）。两者 domain 不同，可同时安装。
+
+E11 集成可通过 HACS 自定义仓库安装：
 
 1. 在 HACS 中添加 `https://github.com/yewenkai/aiunibox-e11-edge-camera`，类型选择“集成”。
 2. 下载 `AIUniBOX-E11 Edge Camera` 并重启 Home Assistant。

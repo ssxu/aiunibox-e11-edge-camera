@@ -1,8 +1,9 @@
 # M11 Home Assistant 接入
 
-面向 **AIUniBOX-M11**：只把设备作为摄像头接入 Home Assistant，使用设备自带的
-`custom_components/aiunibox_e11` 自定义组件。不启用端侧姿态/哭声识别，因此没有 NPU/AI
-相关步骤。
+面向 **AIUniBOX-M11**：只把设备作为摄像头接入 Home Assistant，使用 M11 专用插件
+`custom_components/aiunibox_m11`。该插件与 E11 插件（`custom_components/aiunibox_e11`）
+是**两个独立集成**（domain 分别为 `aiunibox_m11` / `aiunibox_e11`），可同时安装、互不影响。
+不启用端侧姿态/哭声识别，因此没有 NPU/AI 相关步骤。
 
 ## 设备侧准备
 
@@ -20,9 +21,9 @@ ffprobe rtsp://<设备IP>:8554/cam        # 触发按需采集并出流
 
 ## 安装集成
 
-1. 把仓库 `custom_components/aiunibox_e11/` 复制到 HA 的 `/config/custom_components/`，
+1. 把仓库 `custom_components/aiunibox_m11/` 复制到 HA 的 `/config/custom_components/`，
    重启 Home Assistant。
-2. 设置 → 设备与服务 → 添加集成 → 搜索「AIUniBOX Edge Camera」。
+2. 设置 → 设备与服务 → 添加集成 → 搜索「AIUniBOX-M11 Edge Camera」。
 3. 填写：
    - 设备 IP 或主机名：`<设备IP>`
    - HTTP API 端口：`8080`
