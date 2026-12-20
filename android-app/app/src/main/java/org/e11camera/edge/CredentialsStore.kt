@@ -57,15 +57,20 @@ class CredentialsStore(
         }
     }
 
-    /** MediaMTX 需要明文凭据，单独存放在应用私有目录。 */
+    /** MediaMTX 与 hook 脚本需要凭据：明文 JSON + hook 用的 base64(user:pass)。 */
     private fun writeMediaAuth(username: String, password: String) {
         val target = mediaAuthFile ?: return
         try {
+            target.parentFile?.mkdirs()
             target.writeText(
                 JSONObject()
                     .put("user", username)
                     .put("pass", password)
                     .toString()
+            )
+            File(target.parentFile, "mediamtx-hooks-auth.txt").writeText(
+                Base64.getEncoder()
+                    .encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
             )
         } catch (_: Throwable) {
         }

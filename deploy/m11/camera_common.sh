@@ -18,6 +18,17 @@ fi
 [ -n "$E11_MARKER" ] || E11_MARKER=/data/user/0/org.e11camera.edge/files/viewer-state/watchers
 E11_TOKEN_FILE=${E11_TOKEN_FILE:-/data/local/tmp/e11-edge-camera/api_token}
 E11_GENERATION_FILE="$E11_VIEW_DIR/generation"
+# 应用写入的 HTTP Basic 凭据（base64(user:pass)），供 hook 调用 8080 API。
+E11_HOOK_AUTH=${E11_HOOK_AUTH:-}
+if [ -z "$E11_HOOK_AUTH" ]; then
+    for e11_auth_base in /data/user_de/0 /data/user/0; do
+        e11_auth_file="$e11_auth_base/org.e11camera.edge/files/mediamtx-hooks-auth.txt"
+        if [ -r "$e11_auth_file" ]; then
+            IFS= read -r E11_HOOK_AUTH < "$e11_auth_file"
+            break
+        fi
+    done
+fi
 E11_HTTP_KIND=
 E11_HTTP_TOOL=
 E11_LOCK_BUSYBOX=
@@ -68,9 +79,9 @@ e11_find_tools() {
 # M11 的 toybox nc：管道写入请求，awk 丢弃响应头后输出 body。
 e11_nc_get() {
     e11_request_path=$1
-    e11_request_token=$2
+    e11_request_auth=$2
     e11_auth_line=
-    [ -n "$e11_request_token" ] && e11_auth_line="Authorization: Bearer $e11_request_token"
+    [ -n "$e11_request_auth" ] && e11_auth_line="Authorization: $e11_request_auth"
     printf 'GET %s HTTP/1.0\r\nHost: 127.0.0.1\r\n%s\r\n' \
         "$e11_request_path" "$e11_auth_line" |
         /system/bin/toybox nc 127.0.0.1 8080 2>/dev/null |
@@ -79,15 +90,18 @@ e11_nc_get() {
 
 e11_api_get() {
     e11_request_path=$1
-    e11_request_token=
-    if [ -r "$E11_TOKEN_FILE" ]; then
+    e11_request_auth=
+    if [ -n "$E11_HOOK_AUTH" ]; then
+        e11_request_auth="Basic $E11_HOOK_AUTH"
+    elif [ -r "$E11_TOKEN_FILE" ]; then
         IFS= read -r e11_request_token < "$E11_TOKEN_FILE"
+        [ -n "$e11_request_token" ] && e11_request_auth="Bearer $e11_request_token"
     fi
     case "$E11_HTTP_KIND" in
         busybox|toybox)
-            if [ -n "$e11_request_token" ]; then
+            if [ -n "$e11_request_auth" ]; then
                 "$E11_HTTP_TOOL" wget -q -T 3 -O - \
-                    --header "Authorization: Bearer $e11_request_token" \
+                    --header "Authorization: $e11_request_auth" \
                     "http://127.0.0.1:8080$e11_request_path" 2>/dev/null
             else
                 "$E11_HTTP_TOOL" wget -q -T 3 -O - \
@@ -95,9 +109,9 @@ e11_api_get() {
             fi
             ;;
         curl)
-            if [ -n "$e11_request_token" ]; then
+            if [ -n "$e11_request_auth" ]; then
                 "$E11_HTTP_TOOL" -fsS --connect-timeout 2 --max-time 3 \
-                    -H "Authorization: Bearer $e11_request_token" \
+                    -H "Authorization: $e11_request_auth" \
                     "http://127.0.0.1:8080$e11_request_path" 2>/dev/null
             else
                 "$E11_HTTP_TOOL" -fsS --connect-timeout 2 --max-time 3 \
@@ -105,7 +119,7 @@ e11_api_get() {
             fi
             ;;
         nc)
-            e11_nc_get "$e11_request_path" "$e11_request_token"
+            e11_nc_get "$e11_request_path" "$e11_request_auth"
             ;;
         *) return 1 ;;
     esac
