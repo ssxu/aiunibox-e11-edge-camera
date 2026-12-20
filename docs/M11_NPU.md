@@ -109,10 +109,22 @@ verisilicon_timvx`，Android armeabi-v7a）在 M11 真机运行的结果：
   `cannot locate symbol "gcSetHWCaps" referenced by libOpenVX.so`。设备 `libGAL.so` 与 SDK
   `libGAL.so` 均无该符号。
 
-结论：**M11 的 galcore 驱动版本低于 SDK 6.4.4.3 的要求（缺少 `gcSetHWCaps` 等新符号），
-当前无法运行芯原 TIM-VX 的 NPU 路径**。官方要求 galcore 驱动 6.4.4.3；本机驱动版本无法直接
-读出（dmesg 受限），但符号缺失是直接证据。要启用该路径，需升级设备 NPU 驱动/固件到 6.4.4.3，
-或改用与设备驱动匹配的旧版芯原 SDK（Paddle Lite 未附带对应版本）。
+结论：**M11 的 galcore 驱动与 Paddle Lite 附带的 SDK 6.4.4.3 不兼容**（缺少 `gcSetHWCaps`
+等符号），当前无法运行芯原 TIM-VX 的 NPU 路径。
+
+进一步核对：
+
+- 本机 `/vendor/lib/modules/galcore.ko` 版本为 **6.4.8.7.7**（比 SDK 的 6.4.4.3 更新），但两者
+  是不同分支：SDK 6.4.4.3 的 `libOpenVX.so` 依赖 6.4.4.3 内核符号 `gcSetHWCaps`，6.4.8.7.7
+  不提供。所以不是「驱动太旧」，而是内核与用户态 SDK 版本分支不匹配。
+- 官方 `verisilicon_timvx/viv_sdk_6_4_4_3` 提供 Android armv7 的
+  `s905d3/4.9.113/galcore.ko` 与 `a311d/4.9.113/galcore.ko`（内核 4.9.113、vermagic `4.9.y`
+  与本机一致），但**没有 S905L3AP-B 对应模块**，且模块针对 S905D3/A311D 芯片。
+- 尝试热替换：`rmmod galcore` 返回 `Try again`（EBUSY），模块 refcnt=2、被 GPU/显示占用，
+  运行时无法卸载；未修改 `/vendor`，设备保持原状。
+
+要启用该 NPU 路径，需设备厂商提供与 S905L3AP-B 匹配的 6.4.4.3（或 6.4.8.x）内核驱动及配套
+用户态 SDK，当前条件下不可用。
 
 ### 姿态检测模型（Paddle Lite）
 
