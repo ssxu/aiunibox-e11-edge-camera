@@ -27,8 +27,7 @@ class RtspPublisher(
     private val host: String = "127.0.0.1",
     private val port: Int = 8554,
     private val path: String = "cam",
-    private val username: String = "",
-    private val password: String = "",
+    private val credentials: () -> Pair<String, String> = { Pair("", "") },
 ) {
     companion object {
         private const val TAG = "RtspPublisher"
@@ -248,6 +247,7 @@ class RtspPublisher(
             append(request).append("\r\n")
             append("CSeq: ").append(cseq).append("\r\n")
             append("User-Agent: AIUniBOXE11EdgeCamera\r\n")
+            val (username, password) = credentials()
             if (username.isNotEmpty()) {
                 val token = java.util.Base64.getEncoder()
                     .encodeToString("$username:$password".toByteArray(Charsets.UTF_8))

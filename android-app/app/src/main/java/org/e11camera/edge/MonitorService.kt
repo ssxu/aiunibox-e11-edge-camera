@@ -1450,8 +1450,7 @@ class MonitorService : Service() {
         if (resourcesClosing || healthScheduler.isShutdown || streamer !== s || s.currentStreamingEncoder !== encoder || !videoRuntimeMode.needsVideo ||
             deviceState?.captureEnabled != true || deviceState?.privacyMode != false) return
         rtspPublisher?.stop()
-        val (mediaUser, mediaPass) = mediaCredentials()
-        val pub = RtspPublisher(encoder, path = "cam", username = mediaUser, password = mediaPass)
+        val pub = RtspPublisher(encoder, path = "cam", credentials = ::mediaCredentials)
         pub.start()
         rtspPublisher = pub
         if (GuardianModePolicy.clipEnabled(guardianOperatingMode())) {
