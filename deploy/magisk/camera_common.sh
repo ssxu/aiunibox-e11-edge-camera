@@ -3,7 +3,6 @@
 E11_VIEW_DIR=${E11_VIEW_DIR:-/data/local/tmp/e11_edge_camera_viewers}
 E11_BIN_DIR=${E11_BIN_DIR:-/data/local/tmp/bin}
 E11_MARKER=${E11_MARKER:-/data/user/0/org.e11camera.edge/files/viewer-state/watchers}
-E11_TOKEN_FILE=${E11_TOKEN_FILE:-/data/local/tmp/e11-edge-camera/api_token}
 E11_GENERATION_FILE="$E11_VIEW_DIR/generation"
 E11_HTTP_KIND=
 E11_HTTP_TOOL=
@@ -40,32 +39,17 @@ e11_find_tools() {
     fi
 }
 
+# 仅本机可访问的内部端点（/api/stream-demand、/api/runtime-health）免 token。
 e11_api_get() {
     e11_request_path=$1
-    e11_request_token=
-    if [ -r "$E11_TOKEN_FILE" ]; then
-        IFS= read -r e11_request_token < "$E11_TOKEN_FILE"
-    fi
     case "$E11_HTTP_KIND" in
         busybox|toybox)
-            if [ -n "$e11_request_token" ]; then
-                "$E11_HTTP_TOOL" wget -q -T 3 -O - \
-                    --header "Authorization: Bearer $e11_request_token" \
-                    "http://127.0.0.1:8080$e11_request_path" 2>/dev/null
-            else
-                "$E11_HTTP_TOOL" wget -q -T 3 -O - \
-                    "http://127.0.0.1:8080$e11_request_path" 2>/dev/null
-            fi
+            "$E11_HTTP_TOOL" wget -q -T 3 -O - \
+                "http://127.0.0.1:8080$e11_request_path" 2>/dev/null
             ;;
         curl)
-            if [ -n "$e11_request_token" ]; then
-                "$E11_HTTP_TOOL" -fsS --connect-timeout 2 --max-time 3 \
-                    -H "Authorization: Bearer $e11_request_token" \
-                    "http://127.0.0.1:8080$e11_request_path" 2>/dev/null
-            else
-                "$E11_HTTP_TOOL" -fsS --connect-timeout 2 --max-time 3 \
-                    "http://127.0.0.1:8080$e11_request_path" 2>/dev/null
-            fi
+            "$E11_HTTP_TOOL" -fsS --connect-timeout 2 --max-time 3 \
+                "http://127.0.0.1:8080$e11_request_path" 2>/dev/null
             ;;
         *) return 1 ;;
     esac
@@ -108,7 +92,7 @@ e11_with_view_lock() (
     [ -n "$E11_LOCK_BUSYBOX" ] || exit 1
     mkdir -p "$E11_VIEW_DIR" || exit 1
     E11_VIEW_DIR="$E11_VIEW_DIR" E11_MARKER="$E11_MARKER" \
-        E11_TOKEN_FILE="$E11_TOKEN_FILE" E11_BIN_DIR="$E11_BIN_DIR" \
+        E11_BIN_DIR="$E11_BIN_DIR" \
         E11_MEDIA_GENERATION="${E11_MEDIA_GENERATION:-}" \
         MTX_READER_TYPE="${MTX_READER_TYPE:-}" MTX_READER_ID="${MTX_READER_ID:-}" \
         "$E11_LOCK_BUSYBOX" flock -x "$E11_VIEW_DIR/.lock" \

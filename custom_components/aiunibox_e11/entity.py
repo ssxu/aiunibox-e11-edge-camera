@@ -14,8 +14,15 @@ class E11Entity(CoordinatorEntity):
 
     _attr_has_entity_name = True
 
-    def __init__(self, runtime: E11RuntimeData, key: str) -> None:
-        super().__init__(runtime.coordinator)
+    def __init__(
+        self,
+        runtime: E11RuntimeData,
+        key: str,
+        *,
+        aux: bool = False,
+    ) -> None:
+        coordinator = runtime.aux if aux else runtime.coordinator
+        super().__init__(coordinator)
         self.runtime = runtime
         device_id = str(runtime.info.get("deviceId", runtime.client.host))
         self._attr_unique_id = f"{device_id}_{key}"
@@ -29,4 +36,4 @@ class E11Entity(CoordinatorEntity):
         )
 
     async def _async_refresh(self) -> None:
-        await self.runtime.coordinator.async_request_refresh()
+        await self.coordinator.async_request_refresh()

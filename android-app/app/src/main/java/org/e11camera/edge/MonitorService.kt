@@ -17,9 +17,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicBoolean
-import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * 监控前台服务：持有摄像头采集器 + Web 服务器生命周期。
@@ -33,8 +30,6 @@ class MonitorService : Service() {
         private const val NOTIFICATION_ID = 1
         const val PORT = 8080
         const val ACTION_RESTART_CAMERA = "org.e11camera.edge.RESTART_CAMERA"
-        private const val POSTURE_ALERT_COOLDOWN_MS = 5L * 60L * 1_000L
-        private const val GUARDIAN_VISION_REFRESH_TIMEOUT_MS = 600L
 
         @Volatile
         var instance: MonitorService? = null
@@ -45,39 +40,38 @@ class MonitorService : Service() {
     private var server: WebServer? = null
     private var viewerWatcher: ViewerWatcher? = null
     private var rtspPublisher: RtspPublisher? = null
+    private var credentialsStore: CredentialsStore? = null
+    private var tokenManager: TokenManager? = null
     private var deviceState: DeviceStateStore? = null
     private var motionDetector: MotionDetector? = null
-    private var cryDetector: CryDetector? = null
-    private var microphoneAudioSource: MicrophoneAudioSource? = null
     private var npuDetector: NpuDetector? = null
-    private var poseDetector: PoseDetector? = null
-    private var poseDiagnostics: PoseDiagnosticsStore? = null
     private var barkNotifier: BarkNotifier? = null
-    private var guardianEventStore: GuardianEventStore? = null
+    private var eventStore: EventStore? = null
     private var eventClipRecorder: EventClipRecorder? = null
-    private var healthDiagnostics: HealthDiagnostics? = null
     private var startedAtMs: Long = 0
-    private val healthScheduler = Executors.newSingleThreadScheduledExecutor()
+    private val runtimeScheduler = Executors.newSingleThreadScheduledExecutor()
+    private val screenScheduler = Executors.newSingleThreadScheduledExecutor()
     private val videoDemand = VideoDemandPolicy()
+    @Volatile private var appliedScreenTimeoutMs = -1
+    @Volatile private var lastMediaPlayingAtMs = 0L
+    @Volatile private var lastInputEventAtMs = 0L
+    @Volatile private var homeUidCache: Int? = null
     @Volatile private var videoRuntimeMode = VideoDemandPolicy.Mode.MANUAL_PAUSED
     private var runtimeVideoWanted = false
     private var runtimeActivatedAtMs = 0L
     private var runtimeCheckFuture: ScheduledFuture<*>? = null
-    private val guardianStartupExecutor = Executors.newSingleThreadExecutor()
-    private val guardianStartupGeneration = AtomicLong(0)
-    @Volatile private var guardianStartupFuture: Future<*>? = null
-    @Volatile private var lastSuppressedAlertAt: Long = 0
-    @Volatile private var lastPostureAlertAt: Long = 0
-    @Volatile private var lastPostureSuppressedAt: Long = 0
+    private val npuStartupExecutor = Executors.newSingleThreadExecutor()
+    private val npuStartupGeneration = AtomicLong(0)
+    @Volatile private var npuStartupFuture: Future<*>? = null
     @Volatile private var initializing = false
     @Volatile private var resourcesClosing = true
-    private val visionSelfTestRunning = AtomicBoolean(false)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         Log.i(TAG, "MonitorService onCreate")
+        lastInputEventAtMs = SystemClock.elapsedRealtime()
         instance = this
     }
 
@@ -103,41 +97,18 @@ class MonitorService : Service() {
             }.start()
             val m = MotorController(state)
             val bark = BarkNotifier(state)
-            val eventStore = GuardianEventStore(this)
-            val clipRecorder = EventClipRecorder(eventStore)
-            val diagnostics = HealthDiagnostics(this)
-            val poseStats = PoseDiagnosticsStore(this)
-            val microphone = MicrophoneAudioSource(this)
-            microphoneAudioSource = microphone
-            val motion = MotionDetector(s, state, m) {
-                notifyGuardianEvent(
-                    kind = "motion",
-                    title = "宝宝守护：检测到动作",
-                    summary = "画面检测到持续动作"
-                )
-            }
-            val cry = CryDetector(
-                context = this,
-                state = state,
-                microphone = microphone,
-                isLocalPlaybackActive = { false }
-            ) { score ->
-                notifyGuardianEvent(
-                    kind = "cry",
-                    title = "宝宝守护：检测到疑似哭声",
-                    summary = "本地音频模型检测到哭声候选，匹配分 ${"%.0f".format(score * 100)}%",
-                    cryScore = score
-                )
-            }
-            val npu = NpuDetector(this, s, state) { previous, current, observation ->
-                recordSupervisionTransition(previous, current, observation)
-            }
-            val pose = PoseDetector(this, s, state, poseStats) { transition, snapshot ->
-                handlePostureTransition(transition, snapshot)
-            }
+            val store = EventStore(this)
+            applySmbStorage(store, state)
+            val clipRecorder = EventClipRecorder(store)
+            val motion = MotionDetector(s, state, m) { notifyMotionEvent() }
+            val npu = NpuDetector(this, s)
 
             // 局域网 HTTP 控制服务。
-            val security = ApiSecurity()
+            val credentials = CredentialsStore(File(filesDir, "e11_credentials"))
+            val tokens = TokenManager(credentials)
+            val security = ApiSecurity(credentials, tokens)
+            credentialsStore = credentials
+            tokenManager = tokens
             val srv = WebServer(this, s, m, state, security, PORT)
             srv.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             Log.i(TAG, "HTTP 服务已启动，端口 $PORT")
@@ -145,26 +116,30 @@ class MonitorService : Service() {
             s.onEncoderReady = { encoder -> startEncoderConsumers(s, encoder) }
             motor = m
             deviceState = state
+            startScreenPolicyScheduler()
             server = srv
             motionDetector = motion
-            cryDetector = cry
             npuDetector = npu
-            poseDetector = pose
-            poseDiagnostics = poseStats
+            npu.onPersonPresentChanged = { present ->
+                if (present) {
+                    try {
+                        screenScheduler.execute { applyScreenTimeoutPolicy() }
+                    } catch (_: java.util.concurrent.RejectedExecutionException) {
+                    }
+                }
+            }
             barkNotifier = bark
-            guardianEventStore = eventStore
+            eventStore = store
             eventClipRecorder = clipRecorder
-            healthDiagnostics = diagnostics
             resourcesClosing = false
             startedAtMs = System.currentTimeMillis()
-            diagnostics.recordServiceStart(startedAtMs)
 
             val watcher = ViewerWatcher(
                 markerPath = File(filesDir, "viewer-state/watchers").absolutePath,
                 onWatchingChanged = {
-                    if (!healthScheduler.isShutdown) {
+                    if (!runtimeScheduler.isShutdown) {
                         try {
-                            healthScheduler.execute { onWatchingChanged() }
+                            runtimeScheduler.execute { onWatchingChanged() }
                         } catch (_: java.util.concurrent.RejectedExecutionException) { }
                     }
                 }
@@ -176,14 +151,12 @@ class MonitorService : Service() {
                 reconcileVideoRuntime()
             }
 
-            // 宝宝守护：开机若已启用则按实体镜头罩状态恢复。
-            if (state.babyMonitorEnabled) {
-                if (!state.privacyMode) {
-                    startConfiguredGuardianMonitoring(s, clipRecorder, motion, cry, npu, pose)
-                }
+            // 移动侦测：开机若已启用则恢复。
+            if (state.motionDetectionEnabled && !state.privacyMode && state.captureEnabled) {
+                startMotionMonitoring(s)
             }
 
-            healthScheduler.scheduleAtFixedRate({
+            runtimeScheduler.scheduleAtFixedRate({
                 val current = streamer ?: return@scheduleAtFixedRate
                 if (!videoRuntimeMode.needsVideo) return@scheduleAtFixedRate
                 if (SystemClock.elapsedRealtime() - runtimeActivatedAtMs < 10_000L) return@scheduleAtFixedRate
@@ -196,9 +169,6 @@ class MonitorService : Service() {
                     current.restartCapture()
                 }
             }, 15, 10, TimeUnit.SECONDS)
-            healthScheduler.scheduleAtFixedRate({
-                recordHealthSample()
-            }, 5, 60, TimeUnit.SECONDS)
         } catch (e: Exception) {
             Log.e(TAG, "服务启动失败", e)
             cleanupResources()
@@ -211,9 +181,10 @@ class MonitorService : Service() {
 
     override fun onDestroy() {
         Log.i(TAG, "MonitorService onDestroy")
-        healthScheduler.shutdownNow()
+        runtimeScheduler.shutdownNow()
         cleanupResources()
-        guardianStartupExecutor.shutdownNow()
+        screenScheduler.shutdownNow()
+        npuStartupExecutor.shutdownNow()
         instance = null
         super.onDestroy()
     }
@@ -228,28 +199,20 @@ class MonitorService : Service() {
             runtimeCheckFuture = null
             videoDemand.clear()
         }
-        cancelGuardianStartup()
+        cancelNpuStartup()
         cleanupSafely("HTTP 服务") { server?.stop() }
         cleanupSafely("RTSP 推流") { rtspPublisher?.stop() }
         cleanupSafely("事件短片") { eventClipRecorder?.release() }
         cleanupSafely("动作检测") { motionDetector?.stop() }
         cleanupSafely("NPU 人体检测") { npuDetector?.stop() }
-        cleanupSafely("NPU 姿态检测") { poseDetector?.stop() }
         cleanupSafely("观看状态") { viewerWatcher?.stop() }
-        cleanupSafely("哭声检测") { cryDetector?.stop() }
-        cleanupSafely("共享麦克风") { microphoneAudioSource?.shutdown() }
         cleanupSafely("摄像头编码") { streamer?.stop() }
         cleanupSafely("云台电机") { motor?.shutdown() }
         rtspPublisher = null
         motionDetector = null
-        cryDetector = null
-        microphoneAudioSource = null
         npuDetector = null
-        poseDetector = null
-        poseDiagnostics = null
         eventClipRecorder = null
-        guardianEventStore = null
-        healthDiagnostics = null
+        eventStore = null
         viewerWatcher = null
         server = null
         streamer = null
@@ -379,7 +342,7 @@ class MonitorService : Service() {
         val state = deviceState
         return VideoDemandPolicy.Input(
             state?.captureEnabled == true, state?.privacyMode == true,
-            GuardianModePolicy.visualEnabled(guardianOperatingMode()),
+            state?.motionDetectionEnabled == true,
             viewerWatcher?.isWatching == true, streamer?.previewSurface?.isValid == true
         )
     }
@@ -387,7 +350,7 @@ class MonitorService : Service() {
     @Synchronized
     private fun reconcileVideoRuntime() {
         val s = streamer ?: return
-        if (resourcesClosing || healthScheduler.isShutdown) return
+        if (resourcesClosing || runtimeScheduler.isShutdown) return
         val now = SystemClock.elapsedRealtime()
         val input = demandInput()
         val mode = videoDemand.mode(input, now)
@@ -407,7 +370,7 @@ class MonitorService : Service() {
         }
         runtimeCheckFuture?.cancel(false)
         runtimeCheckFuture = videoDemand.nextCheckAt(input, now)?.let { deadline ->
-            healthScheduler.schedule({ reconcileVideoRuntime() }, (deadline - now).coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+            runtimeScheduler.schedule({ reconcileVideoRuntime() }, (deadline - now).coerceAtLeast(1L), TimeUnit.MILLISECONDS)
         }
     }
 
@@ -420,13 +383,13 @@ class MonitorService : Service() {
         if (state.privacyMode == enabled) return true
         state.privacyMode = enabled
         if (enabled) {
-            stopGuardianMonitoring()
+            stopMotionMonitoring()
             videoDemand.clear()
         } else if (state.captureEnabled) {
             videoDemand.touch(SystemClock.elapsedRealtime())
         }
         reconcileVideoRuntime()
-        if (!enabled && state.babyMonitorEnabled) startConfiguredGuardianMonitoring(s)
+        if (!enabled && state.motionDetectionEnabled && state.captureEnabled) startMotionMonitoring(s)
         return true
     }
 
@@ -437,204 +400,184 @@ class MonitorService : Service() {
         val state = deviceState ?: return false
         if (state.captureEnabled == enabled) return true
         state.captureEnabled = enabled
-        stopGuardianMonitoring()
+        stopMotionMonitoring()
         if (enabled && !state.privacyMode) videoDemand.touch(SystemClock.elapsedRealtime()) else videoDemand.clear()
         reconcileVideoRuntime()
-        if (state.babyMonitorEnabled && !state.privacyMode) startConfiguredGuardianMonitoring(s)
+        if (state.motionDetectionEnabled && !state.privacyMode && enabled) startMotionMonitoring(s)
         return true
     }
 
+    /** 屏幕节能策略：按白天/夜晚切换系统屏幕超时时间。 */
+    fun screenPolicy(): ScreenPolicy {
+        val state = deviceState
+        return if (state == null) ScreenPolicy() else ScreenPolicy(
+            dayIdleMinutes = state.screenDayIdleMinutes,
+            nightIdleMinutes = state.screenNightIdleMinutes,
+            nightEnabled = state.screenNightEnabled,
+            nightStart = state.screenNightStart,
+            nightEnd = state.screenNightEnd,
+            personWakeEnabled = state.screenPersonWakeEnabled
+        )
+    }
+
     @Synchronized
-    fun setBabyMode(enabled: Boolean): Boolean {
+    fun updateScreenPolicy(
+        dayIdleMinutes: Int? = null,
+        nightIdleMinutes: Int? = null,
+        nightEnabled: Boolean? = null,
+        nightStart: String? = null,
+        nightEnd: String? = null,
+        personWakeEnabled: Boolean? = null
+    ): Boolean {
         val state = deviceState ?: return false
-        state.babyMonitorEnabled = enabled
-        if (enabled) {
-            if (!state.privacyMode) {
-                streamer?.let { startConfiguredGuardianMonitoring(it) }
-            }
-        } else {
-            stopGuardianMonitoring()
-        }
-        reconcileVideoRuntime()
+        dayIdleMinutes?.let { state.screenDayIdleMinutes = it }
+        nightIdleMinutes?.let { state.screenNightIdleMinutes = it }
+        nightEnabled?.let { state.screenNightEnabled = it }
+        nightStart?.let { state.screenNightStart = it }
+        nightEnd?.let { state.screenNightEnd = it }
+        personWakeEnabled?.let { state.screenPersonWakeEnabled = it }
+        applyScreenTimeoutPolicy()
         return true
+    }
+
+    fun isNightScreenActive(): Boolean = screenPolicy().isNight(ScreenPolicy.now())
+
+    fun isPersonWakeActive(): Boolean {
+        val policy = screenPolicy()
+        return policy.personWakeActive(ScreenPolicy.now(), isPersonPresent())
+    }
+
+    private fun startScreenPolicyScheduler() {
+        screenScheduler.scheduleAtFixedRate({
+            try {
+                applyScreenTimeoutPolicy()
+            } catch (e: Exception) {
+                Log.w(TAG, "屏幕超时策略检查失败", e)
+            }
+        }, 1, 10, TimeUnit.SECONDS)
     }
 
     /**
-     * 记录实体镜头罩的实际状态。关闭后仅保留音频守护，无观看需求时视频可自动待机，
-     * 但宝宝守护停用 NPU、动作检测和事件短片，只保留哭声检测。
+     * 按系统最后用户操作时间判断是否熄屏；视频播放等媒体播放期间保持常亮。
+     * 桌面应用可能常驻 SCREEN_BRIGHT_WAKE_LOCK，因此不能只依赖系统唤醒锁。
      */
+    private fun applyScreenTimeoutPolicy() {
+        if (resourcesClosing) return
+        val policy = screenPolicy()
+        val nowTime = ScreenPolicy.now()
+        val timeoutMs = policy.timeoutMsAt(nowTime)
+        if (timeoutMs != appliedScreenTimeoutMs) {
+            ScreenController.applyScreenTimeout(timeoutMs)
+            appliedScreenTimeoutMs = timeoutMs
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (policy.personWakeActive(nowTime, npuDetector?.personPresent == true)) {
+            if (ScreenController.isScreenOn() != true) {
+                ScreenController.turnOn()
+                Log.i(TAG, "白天检测到人，点亮屏幕")
+            }
+            // 有人在附近期间持续刷新空闲基准，离开后再按等待时间熄灭。
+            lastInputEventAtMs = now
+            return
+        }
+        if (timeoutMs == Int.MAX_VALUE) return
+
+        if (LocalPlaybackDetector.isPlaying()) {
+            lastMediaPlayingAtMs = now
+            return
+        }
+        if (ScreenController.screenWakeLockHeld(homeUid())) return
+        val screenOn = ScreenController.isScreenOn() ?: return
+        if (!screenOn) return
+
+        val inputAgeMs = ScreenController.lastInputEventAgoMs()
+        if (inputAgeMs != null) {
+            val eventAt = now - inputAgeMs
+            if (eventAt > lastInputEventAtMs) lastInputEventAtMs = eventAt
+        }
+        val systemIdleMs = now - lastInputEventAtMs
+        val mediaIdleMs = if (lastMediaPlayingAtMs > 0) now - lastMediaPlayingAtMs else Long.MAX_VALUE
+        val idleMs = minOf(systemIdleMs, mediaIdleMs)
+        if (idleMs >= timeoutMs) {
+            Log.i(TAG, "屏幕超时：最后操作 ${idleMs}ms 前 >= ${timeoutMs}ms，熄灭屏幕")
+            ScreenController.turnOff()
+        }
+    }
+
+    /** 桌面应用 uid；它的常驻屏幕唤醒锁需要忽略。 */
+    private fun homeUid(): Int? {
+        homeUidCache?.let { return it }
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val pkg = packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
+            ?: ShellUtil.execSu(
+                "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
+            ).lineSequence().lastOrNull()?.substringBefore('/')?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val uid = try {
+            packageManager.getApplicationInfo(pkg, 0).uid
+        } catch (_: Exception) {
+            Regex("userId=(\\d+)").find(ShellUtil.execSu("dumpsys package $pkg"))
+                ?.groupValues?.get(1)?.toIntOrNull()
+        }
+        homeUidCache = uid
+        return uid
+    }
+
+    /** 移动侦测总开关：动作检测 + NPU 人体上下文 + 事件短片。 */
     @Synchronized
-    fun setLensCoverClosed(closed: Boolean): Boolean {
+    fun setMotionDetectionEnabled(enabled: Boolean): Boolean {
         val state = deviceState ?: return false
-        if (state.lensCoverClosed == closed) return true
-        state.lensCoverClosed = closed
-        cancelSceneCalibration()
-        if (state.babyMonitorEnabled && !state.privacyMode) {
-            streamer?.let { startConfiguredGuardianMonitoring(it) }
+        state.motionDetectionEnabled = enabled
+        if (enabled && !state.privacyMode && state.captureEnabled) {
+            streamer?.let { startMotionMonitoring(it) }
+        } else {
+            stopMotionMonitoring()
         }
         reconcileVideoRuntime()
-        Log.i(TAG, "实体镜头罩状态已更新 closed=$closed mode=${guardianOperatingMode().apiValue}")
         return true
     }
 
-    private fun startConfiguredGuardianMonitoring(
-        currentStreamer: CameraStreamer,
-        clipRecorder: EventClipRecorder? = eventClipRecorder,
-        motion: MotionDetector? = motionDetector,
-        cry: CryDetector? = cryDetector,
-        npu: NpuDetector? = npuDetector,
-        pose: PoseDetector? = poseDetector
-    ) {
-        reconcileVideoRuntime()
-        when (guardianOperatingMode()) {
-            GuardianOperatingMode.NORMAL ->
-                startGuardianMonitoring(currentStreamer, clipRecorder, motion, cry, npu, pose)
-            GuardianOperatingMode.AUDIO_ONLY ->
-                startAudioOnlyGuardianMonitoring(clipRecorder, motion, cry, npu, pose)
-            GuardianOperatingMode.OFF,
-            GuardianOperatingMode.PRIVACY_PAUSED -> stopGuardianMonitoring()
-        }
-    }
-
     @Synchronized
-    private fun startGuardianMonitoring(
-        currentStreamer: CameraStreamer,
-        clipRecorder: EventClipRecorder? = eventClipRecorder,
-        motion: MotionDetector? = motionDetector,
-        cry: CryDetector? = cryDetector,
-        npu: NpuDetector? = npuDetector,
-        pose: PoseDetector? = poseDetector
-    ) {
-        val generation = beginGuardianStartup()
-        clipRecorder?.start(currentStreamer.h264Encoder)
-        // 动作先进入安全侧守护；音频、NPU 和 Pose 模型加载绝不阻塞主线程。
-        motion?.start()
-        guardianStartupFuture = guardianStartupExecutor.submit {
-            try {
-                if (!isGuardianStartupCurrent(generation)) return@submit
-                cry?.start()
-                if (!isGuardianStartupCurrent(generation)) {
-                    if (guardianOperatingMode() != GuardianOperatingMode.AUDIO_ONLY) cry?.stop()
-                    return@submit
-                }
-                npu?.start()
-                if (!isGuardianStartupCurrent(generation)) {
-                    npu?.stop()
-                    return@submit
-                }
-                if (npu?.warmUpForGuard() != true) {
-                    Log.w(TAG, "NPU 未完成后台预热，动作与哭声仍按安全侧继续")
-                }
-                if (!isGuardianStartupCurrent(generation)) {
-                    npu?.stop()
-                    return@submit
-                }
-                pose?.applyConfiguration(visualGuardianRunning = true)
-                if (!isGuardianStartupCurrent(generation)) pose?.stop()
-            } catch (e: Exception) {
-                if (isGuardianStartupCurrent(generation)) {
-                    Log.w(TAG, "视觉守护后台启动异常，动作与哭声仍继续", e)
-                }
+    private fun startMotionMonitoring(currentStreamer: CameraStreamer) {
+        val generation = beginNpuStartup()
+        eventClipRecorder?.start(currentStreamer.h264Encoder)
+        motionDetector?.start()
+        npuStartupFuture = npuStartupExecutor.submit {
+            if (!isNpuStartupCurrent(generation)) return@submit
+            npuDetector?.let { npu ->
+                npu.enabledClasses = deviceState?.visionClasses ?: setOf(0)
+                npu.start()
             }
         }
     }
 
     @Synchronized
-    private fun startAudioOnlyGuardianMonitoring(
-        clipRecorder: EventClipRecorder? = eventClipRecorder,
-        motion: MotionDetector? = motionDetector,
-        cry: CryDetector? = cryDetector,
-        npu: NpuDetector? = npuDetector,
-        pose: PoseDetector? = poseDetector
-    ) {
-        val generation = beginGuardianStartup()
-        clipRecorder?.stop()
-        motion?.stop()
-        npu?.stop()
-        pose?.stop()
-        guardianStartupFuture = guardianStartupExecutor.submit {
-            if (guardianStartupGeneration.get() != generation ||
-                guardianOperatingMode() != GuardianOperatingMode.AUDIO_ONLY
-            ) {
-                return@submit
-            }
-            cry?.start()
-            if (guardianStartupGeneration.get() != generation ||
-                guardianOperatingMode() != GuardianOperatingMode.AUDIO_ONLY
-            ) {
-                cry?.stop()
-                return@submit
-            }
-            Log.i(TAG, "实体镜头罩关闭：仅音频守护已启动")
-        }
-    }
-
-    @Synchronized
-    private fun stopGuardianMonitoring() {
-        cancelGuardianStartup()
+    private fun stopMotionMonitoring() {
+        cancelNpuStartup()
         eventClipRecorder?.stop()
         motionDetector?.stop()
-        cryDetector?.stop()
         npuDetector?.stop()
-        poseDetector?.stop()
     }
 
-    private fun beginGuardianStartup(): Long {
-        cancelGuardianStartup()
-        return guardianStartupGeneration.get()
+    private fun beginNpuStartup(): Long {
+        cancelNpuStartup()
+        return npuStartupGeneration.get()
     }
 
-    private fun cancelGuardianStartup() {
-        guardianStartupGeneration.incrementAndGet()
-        guardianStartupFuture?.cancel(true)
-        guardianStartupFuture = null
+    private fun cancelNpuStartup() {
+        npuStartupGeneration.incrementAndGet()
+        npuStartupFuture?.cancel(true)
+        npuStartupFuture = null
     }
 
-    private fun isGuardianStartupCurrent(generation: Long): Boolean =
-        guardianStartupGeneration.get() == generation &&
+    private fun isNpuStartupCurrent(generation: Long): Boolean =
+        npuStartupGeneration.get() == generation &&
             !Thread.currentThread().isInterrupted &&
-            guardianOperatingMode() == GuardianOperatingMode.NORMAL
+            deviceState?.motionDetectionEnabled == true
 
-    fun setBabySensitivity(level: Int) {
-        deviceState?.babySensitivity = level
-    }
-
-    @Synchronized
-    fun setPoseAnalysisEnabled(enabled: Boolean): Boolean {
-        val state = deviceState ?: return false
-        state.poseAnalysisEnabled = enabled
-        if (!enabled) state.poseNotificationsEnabled = false
-        poseDetector?.applyConfiguration(
-            visualGuardianRunning = GuardianModePolicy.visualEnabled(guardianOperatingMode())
-        )
-        return true
-    }
-
-    fun setPoseNotificationsEnabled(enabled: Boolean): Boolean {
-        val state = deviceState ?: return false
-        state.poseNotificationsEnabled = enabled && state.poseAnalysisEnabled
-        return true
-    }
-
-    fun setPoseDebugOverlayEnabled(enabled: Boolean): Boolean {
-        val state = deviceState ?: return false
-        state.poseDebugOverlayEnabled = enabled
-        return true
-    }
-
-    fun setPoseSideRiskEnabled(enabled: Boolean): Boolean {
-        val state = deviceState ?: return false
-        state.poseSideRiskEnabled = enabled
-        return true
-    }
-
-    fun setFaceVisibilityEnabled(enabled: Boolean): Boolean {
-        val state = deviceState ?: return false
-        state.faceVisibilityEnabled = enabled
-        poseDetector?.applyConfiguration(
-            visualGuardianRunning = GuardianModePolicy.visualEnabled(guardianOperatingMode())
-        )
-        return true
+    fun setMotionSensitivity(level: Int) {
+        deviceState?.motionSensitivity = level
     }
 
     fun barkTargets(): List<BarkNotifier.Target> =
@@ -656,9 +599,9 @@ class MonitorService : Service() {
     /** key 为空时测试所有启用目标。 */
     fun sendTestBark(key: String?) {
         if (key.isNullOrBlank()) {
-            barkNotifier?.notify("宝宝守护测试", "收到这条说明设备直推链路正常")
+            barkNotifier?.notify("移动侦测测试", "收到这条说明设备直推链路正常")
         } else {
-            barkNotifier?.notifyOne(key, "宝宝守护测试", "收到这条说明该设备推送正常")
+            barkNotifier?.notifyOne(key, "移动侦测测试", "收到这条说明该设备推送正常")
         }
     }
 
@@ -666,26 +609,7 @@ class MonitorService : Service() {
         motionDetector?.notifyReferenceInvalid()
     }
 
-    fun isBabyMotionActive(): Boolean = motionDetector?.isActive == true
-
-    fun isBabyCryActive(): Boolean = cryDetector?.isActive == true
-
-    fun isCryModelLoaded(): Boolean = cryDetector?.modelLoaded == true
-
-    fun cryAudioRms(): Float = cryDetector?.lastAudioRms ?: 0f
-
-    fun cryScore(): Float = cryDetector?.lastCryScore ?: 0f
-
-    fun cryThreshold(): Float = cryDetector?.currentThreshold ?: 0f
-
-    fun crySilenceRmsGate(): Float = cryDetector?.silenceRmsGate ?: 0f
-
-    fun cryTopClassIndex(): Int = cryDetector?.topClassIndex ?: -1
-
-    fun cryTopClassScore(): Float = cryDetector?.topClassScore ?: 0f
-
-    fun cryAnalyzedAt(): Long = cryDetector?.lastAnalyzedAt ?: 0L
-
+    fun isMotionActive(): Boolean = motionDetector?.isActive == true
 
     fun isNpuModelLoaded(): Boolean = npuDetector?.modelLoaded == true
 
@@ -697,12 +621,6 @@ class MonitorService : Service() {
 
     fun personCount(): Int = npuDetector?.personCount ?: 0
 
-    fun adultLikePersonCount(): Int = npuDetector?.adultLikePersonCount ?: 0
-
-    fun caregiverEvidenceNow(): Boolean = npuDetector?.currentDecisionSnapshot()?.let {
-        it.personCount >= 2 || it.adultLikePersonCount > 0
-    } == true
-
     fun personBoxes(): List<FloatArray> = npuDetector?.personBoxes ?: emptyList()
 
     fun npuAnalyzedAt(): Long = npuDetector?.lastAnalyzedAt ?: 0L
@@ -711,163 +629,37 @@ class MonitorService : Service() {
 
     fun npuInferenceMs(): Long = npuDetector?.lastInferenceMs ?: 0L
 
-    fun npuAlertRefreshStatus(): String = npuDetector?.lastAlertRefreshStatus ?: "unavailable"
+    /** 配置是唯一真相来源：移动侦测关闭时 NPU 未启动，检测器里只有默认的 person。 */
+    fun npuEnabledClasses(): Set<Int> =
+        deviceState?.visionClasses ?: npuDetector?.enabledClasses ?: setOf(0)
 
-    fun npuAlertRefreshAt(): Long = npuDetector?.lastAlertRefreshAt ?: 0L
+    fun npuDetections(): List<NpuDetector.Detection> = npuDetector?.lastDetections ?: emptyList()
 
-    fun npuAlertRefreshDiagnostics(): JSONObject {
-        val npu = npuDetector
-        return JSONObject()
-            .put("queueMs", npu?.lastAlertRefreshQueueMs ?: 0L)
-            .put("captureMs", npu?.lastAlertRefreshCaptureMs ?: 0L)
-            .put("totalWaitMs", npu?.lastAlertRefreshTotalMs ?: 0L)
-            .put("sourceAgeMs", npu?.lastAlertSourceAgeMs ?: -1L)
-            .put("degradedReason", npu?.lastAlertDegradedReason ?: "unavailable")
+    fun npuLastSeen(): Map<Int, Long> = npuDetector?.lastSeenMap() ?: emptyMap()
+
+    /** 更新视觉检测启用类别：落盘并立即对运行中的检测器生效。 */
+    fun setNpuClasses(classes: Set<Int>) {
+        val normalized = classes.filter { it in 0 until NpuDetector.COCO_LABELS.size }
+            .ifEmpty { setOf(0) }
+            .toSet()
+        deviceState?.visionClasses = normalized
+        npuDetector?.enabledClasses = normalized
     }
 
-    fun isPoseModelAvailable(): Boolean = poseDetector?.poseModelAvailable == true
-
-    fun isPoseModelLoaded(): Boolean = poseDetector?.modelLoaded == true
-
-    fun isFaceModelAvailable(): Boolean = poseDetector?.faceModelAvailable == true
-
-    fun isFaceModelLoaded(): Boolean = poseDetector?.faceModelLoaded == true
-
-    fun poseSnapshot(): PoseAnalysisSnapshot = poseDetector?.latest ?: PoseAnalysisSnapshot()
-
-    fun poseDiagnosticsSummary(): PoseDiagnosticsSummary? = poseDiagnostics?.summary()
-
-    fun recordPoseFeedback(value: String): Boolean = poseDetector?.recordFeedback(value) == true
-
-    fun runPoseSelfTest(): PoseAnalysisSnapshot? {
-        val lease = acquireVideoDemand() ?: return null
-        return try {
-            poseDetector?.selfTest()
-        } finally {
-            lease.close()
-        }
-    }
-
-    /** 独立人体模型和告警取帧自测；不启动真实守护、不保存图像、不接入通知回调。 */
-    fun runVisionSelfTest(): JSONObject {
-        fun failure(reason: String) = JSONObject().put("ok", false).put("error", reason)
-        if (!visionSelfTestRunning.compareAndSet(false, true)) return failure("self_test_busy")
-        var lease: AutoCloseable? = null
-        var detector: NpuDetector? = null
-        try {
-            val state = deviceState ?: return failure("service_unavailable")
-            val currentStreamer = streamer ?: return failure("service_unavailable")
-            if (GuardianModePolicy.visualEnabled(guardianOperatingMode())) return failure("guardian_running")
-            lease = acquireVideoDemand() ?: return failure("capture_disabled_or_privacy")
-            val isolated = NpuDetector(this, currentStreamer, state) { _, _, _ -> }
-            detector = isolated
-            isolated.start()
-            if (!isolated.modelLoaded) return failure("model_unavailable")
-            val warmed = isolated.warmUpForGuard()
-            val samples = JSONArray()
-            var allRefreshed = warmed
-            repeat(3) {
-                if (!state.captureEnabled || state.privacyMode) return failure("capture_disabled_or_privacy")
-                if (GuardianModePolicy.visualEnabled(guardianOperatingMode())) return failure("guardian_running")
-                val result = isolated.refreshForAlert(GUARDIAN_VISION_REFRESH_TIMEOUT_MS, forceFresh = true)
-                allRefreshed = allRefreshed && result.refreshStatus == "refreshed"
-                samples.put(
-                    JSONObject().put("refreshStatus", result.refreshStatus)
-                        .put("sourceCapturedAt", result.sourceCapturedAt)
-                        .put("analyzedAt", result.analyzedAt)
-                        .put("sourceAgeMs", result.sourceAgeMs)
-                        .put("queueMs", result.queueMs)
-                        .put("captureMs", result.captureMs)
-                        .put("inferenceMs", result.inferenceMs)
-                        .put("totalWaitMs", result.totalWaitMs)
-                        .put("degradedReason", result.degradedReason)
-                )
-            }
-            return JSONObject().put("ok", allRefreshed).put("modelLoaded", isolated.modelLoaded)
-                .put("warmupSucceeded", warmed).put("timeoutMs", GUARDIAN_VISION_REFRESH_TIMEOUT_MS)
-                .put("sampleCount", samples.length()).put("samples", samples)
-        } catch (e: Exception) {
-            if (e is InterruptedException) Thread.currentThread().interrupt()
-            Log.w(TAG, "无通知视觉取帧自测失败", e)
-            return failure(e.javaClass.simpleName)
-        } finally {
-            try {
-                detector?.stop()
-            } finally {
-                try { lease?.close() } finally { visionSelfTestRunning.set(false) }
-            }
-        }
-    }
-
-    fun startAmbientCalibration(): Boolean =
-        GuardianModePolicy.audioEnabled(guardianOperatingMode()) &&
-            cryDetector?.startAmbientCalibration() == true
-
-    fun startAdultCalibration(): Boolean =
-        GuardianModePolicy.visualEnabled(guardianOperatingMode()) &&
-            npuDetector?.startAdultCalibration() == true
-
-    fun cancelSceneCalibration() {
-        cryDetector?.cancelCalibration()
-        npuDetector?.cancelAdultCalibration()
-    }
-
-    fun resetSceneCalibration() {
-        deviceState?.resetSceneCalibration()
-        cryDetector?.resetCalibration()
-        npuDetector?.resetAdultCalibration()
-    }
-
-    fun cryCalibrationStatus(): CryCalibrationStatus =
-        cryDetector?.calibrationStatus() ?: CryCalibrationStatus(
-            state = "unavailable", startedAt = 0L, calibratedAt = 0L,
-            sampleCount = 0, targetSamples = 15, noiseRms = 0f, noiseScore = 0f
-        )
-
-    fun adultCalibrationStatus(): AdultCalibrationStatus =
-        npuDetector?.adultCalibrationStatus() ?: AdultCalibrationStatus(
-            state = "unavailable", startedAt = 0L, calibratedAt = 0L,
-            sampleCount = 0, targetSamples = 8, currentPersonCount = 0,
-            medianHeight = 0f, medianArea = 0f, minHeight = 0.48f, minArea = 0.14f
-        )
-
-    fun supervisionState(): String = if (GuardianModePolicy.visualEnabled(guardianOperatingMode())) {
-        (npuDetector?.currentDecisionSnapshot()?.supervisionState ?: SupervisionStateMachine.State.UNKNOWN).name.lowercase()
-    } else {
-        SupervisionStateMachine.State.UNKNOWN.name.lowercase()
-    }
-
-    fun notificationsArmed(): Boolean =
-        !GuardianModePolicy.visualEnabled(guardianOperatingMode()) ||
-            npuDetector?.currentDecisionSnapshot()?.notificationsSuppressed != true
-
-    fun lastSuppressedAlertAt(): Long = lastSuppressedAlertAt
-
-    fun isBabyModeEnabled(): Boolean = deviceState?.babyMonitorEnabled == true
+    fun isMotionDetectionEnabled(): Boolean = deviceState?.motionDetectionEnabled == true
 
     fun isPrivacyModeOn(): Boolean = deviceState?.privacyMode == true
 
-    fun isLensCoverClosed(): Boolean = deviceState?.lensCoverClosed == true
+    fun lastEventAt(): Long? = eventStore?.list(1)?.firstOrNull()?.lastOccurredAt
 
-    fun guardianOperatingMode(): GuardianOperatingMode {
-        val state = deviceState ?: return GuardianOperatingMode.OFF
-        return GuardianModePolicy.resolve(
-            guardianEnabled = state.babyMonitorEnabled,
-            privacyMode = state.privacyMode,
-            lensCoverClosed = state.lensCoverClosed || !state.captureEnabled
-        )
-    }
-
-    fun babyLastEventAt(): Long? = guardianEventStore?.list(1)?.firstOrNull()?.lastOccurredAt
-
-    /** 动作+哭声事件合并（新→旧），kind: "motion" | "cry"。 */
-    fun babyRecentEvents(): List<Pair<Long, String>> {
-        return (guardianEventStore?.list(50) ?: emptyList())
+    /** 动作事件（新→旧）。 */
+    fun recentEvents(): List<Pair<Long, String>> =
+        (eventStore?.list(50) ?: emptyList())
             .flatMap { event ->
                 if (event.kind == "incident") {
-                    event.observations.filter { it.kind == "motion" || it.kind == "cry" }
+                    event.observations.filter { it.kind == "motion" }
                         .map { it.occurredAt to it.kind }
-                } else if (event.kind == "motion" || event.kind == "cry") {
+                } else if (event.kind == "motion") {
                     listOf(event.occurredAt to event.kind)
                 } else {
                     emptyList()
@@ -875,420 +667,169 @@ class MonitorService : Service() {
             }
             .sortedByDescending { it.first }
             .take(20)
+
+    fun events(limit: Int): List<EventEntry> =
+        eventStore?.list(limit) ?: emptyList()
+
+    fun eventClipFile(eventId: String): java.io.File? =
+        eventStore?.clipFile(eventId)
+
+    fun eventClipFor(eventId: String): StoredClip? =
+        eventStore?.clipFor(eventId)
+
+    fun openEventClipRange(eventId: String, start: Long, length: Long): java.io.InputStream? {
+        val store = eventStore ?: return null
+        val clip = store.clipFor(eventId) ?: return null
+        return store.openClipRange(clip, start, length)
     }
 
-    fun guardianEvents(limit: Int): List<GuardianEventEntry> =
-        guardianEventStore?.list(limit) ?: emptyList()
-
-    fun setGuardianEventFeedback(eventId: String, value: String): Boolean =
-        guardianEventStore?.setFeedback(eventId, value) == true
-
-    fun guardianClipFile(eventId: String): java.io.File? =
-        guardianEventStore?.clipFile(eventId)
-
-    fun deleteGuardianClip(eventId: String): Boolean =
-        guardianEventStore?.deleteClip(eventId) == true
-
-    fun clearGuardianHistoryClips(): GuardianClipCleanupResult =
-        guardianEventStore?.clearHistoryClips() ?: GuardianClipCleanupResult(0, 0, 0L)
-
-    fun guardianClipStorageInfo(): GuardianClipStorageInfo =
-        guardianEventStore?.storageInfo()
-            ?: GuardianClipStorageInfo(0, 0L, GuardianEventStore.MAX_CLIPS, GuardianEventStore.MAX_CLIP_BYTES)
-
-    fun healthSummary(): DeviceHealthSummary? = healthDiagnostics?.summary()
-
-    private fun recordHealthSample() {
-        try {
-            val diagnostics = healthDiagnostics ?: return
-            if (deviceState == null) return
-            val currentStreamer = streamer ?: return
-            val encoder = currentStreamer.h264Encoder
-            val cameraExpected = videoRuntimeMode.needsVideo
-            val guardianMode = guardianOperatingMode()
-            diagnostics.sample(
-                DeviceHealthInput(
-                    cameraExpected = cameraExpected,
-                    cameraOn = currentStreamer.isRunning,
-                    frameCapturedAt = currentStreamer.latestFrameCapturedAtMs,
-                    streamReady = encoder?.isOutputHealthy() == true,
-                    encodedFrameCount = encoder?.outputFrameCount ?: 0L,
-                    npuExpected = GuardianModePolicy.visualEnabled(guardianMode),
-                    npuLoaded = npuDetector?.modelLoaded == true,
-                    npuAnalyzedAt = npuDetector?.lastAnalyzedAt ?: 0L,
-                    npuInferenceMs = npuDetector?.lastInferenceMs ?: 0L,
-                    audioExpected = GuardianModePolicy.audioEnabled(guardianMode),
-                    audioLoaded = cryDetector?.modelLoaded == true,
-                    audioAnalyzedAt = cryDetector?.lastAnalyzedAt ?: 0L,
-                    freeStorageBytes = filesDir.usableSpace,
-                    clipStorageBytes = guardianEventStore?.storageInfo()?.totalBytes ?: 0L
-                )
+    private fun applySmbStorage(store: EventStore, state: DeviceStateStore) {
+        store.smbClips = if (state.smbConfigured()) {
+            SmbClipStorage(
+                state.smbHost, state.smbPort, state.smbShare,
+                state.smbUser, state.smbPassword, state.smbDir
             )
-        } catch (e: Exception) {
-            Log.w(TAG, "记录设备健康样本失败", e)
-        }
+        } else null
+        store.clipRetentionDays = state.clipRetentionDays
+        // EventStore 构造时保留天数尚未注入，这里补一次清理，避免重启后超期短片残留。
+        store.applyRetention()
     }
+
+    /** 修改短片保留天数并立即按新策略清理；0 表示不限天数。 */
+    fun setClipRetentionDays(days: Int): Int {
+        val value = days.coerceIn(0, 3650)
+        deviceState?.clipRetentionDays = value
+        eventStore?.clipRetentionDays = value
+        eventStore?.applyRetention()
+        return value
+    }
+
+    fun clipRetentionDays(): Int = deviceState?.clipRetentionDays ?: 0
+
+    /** 保存 SMB 配置并立即重建存储；未传入的字段保持原值，便于单独切换启用状态。 */
+    fun updateSmbConfig(
+        enabled: Boolean? = null,
+        host: String? = null,
+        port: Int? = null,
+        share: String? = null,
+        user: String? = null,
+        password: String? = null,
+        dir: String? = null
+    ): Boolean {
+        val state = deviceState ?: return false
+        enabled?.let { state.smbEnabled = it }
+        host?.let { state.smbHost = it }
+        port?.let { state.smbPort = it }
+        share?.let { state.smbShare = it }
+        user?.let { state.smbUser = it }
+        if (!password.isNullOrEmpty()) state.smbPassword = password
+        dir?.let { state.smbDir = it }
+        val store = eventStore ?: return false
+        applySmbStorage(store, state)
+        return state.smbConfigured()
+    }
+
+    /**
+     * 测试 SMB 连接：优先用传入的表单值，未传时用已保存配置。
+     * 不要求已启用，方便用户在保存前直接验证。
+     */
+    fun testSmbConnection(
+        host: String? = null,
+        port: Int? = null,
+        share: String? = null,
+        user: String? = null,
+        password: String? = null,
+        dir: String? = null
+    ): SmbTestResult {
+        val state = deviceState ?: return SmbTestResult(false, "服务未就绪")
+        val storage = SmbClipStorage(
+            host = host?.trim()?.ifEmpty { null } ?: state.smbHost,
+            port = port ?: state.smbPort,
+            shareName = share?.trim()?.ifEmpty { null } ?: state.smbShare,
+            username = user?.trim()?.ifEmpty { null } ?: state.smbUser,
+            password = password?.ifEmpty { null } ?: state.smbPassword,
+            baseDir = dir?.trim()?.ifEmpty { null } ?: state.smbDir
+        )
+        return storage.testConnection()
+    }
+
+    fun smbConfigured(): Boolean = deviceState?.smbConfigured() == true
+
+    fun smbConfigSnapshot(): Map<String, Any> {
+        val state = deviceState ?: return emptyMap()
+        return mapOf(
+            "enabled" to state.smbEnabled,
+            "host" to state.smbHost,
+            "port" to state.smbPort,
+            "share" to state.smbShare,
+            "user" to state.smbUser,
+            "dir" to state.smbDir,
+            "hasPassword" to state.smbPassword.isNotEmpty()
+        )
+    }
+
+    fun deleteEventClip(eventId: String): Boolean =
+        eventStore?.deleteClip(eventId) == true
+
+    fun clearHistoryClips(): ClipCleanupResult =
+        eventStore?.clearHistoryClips() ?: ClipCleanupResult(0, 0, 0L)
+
+    fun clipStorageInfo(): ClipStorageInfo =
+        eventStore?.storageInfo()
+            ?: ClipStorageInfo(0, 0L, EventStore.MAX_CLIPS, EventStore.MAX_CLIP_BYTES)
 
     /** 手动验证端侧短片链路，不发送 Bark。 */
-    fun createGuardianTestClip(): Boolean {
-        if (!GuardianModePolicy.clipEnabled(guardianOperatingMode())) return false
-        val store = guardianEventStore ?: return false
+    fun createTestClip(): Boolean {
+        if (deviceState?.motionDetectionEnabled != true) return false
+        val store = eventStore ?: return false
         val recorder = eventClipRecorder ?: return false
-        val vision = npuDetector?.currentDecisionSnapshot()
         val event = store.addTriggered(
             kind = "test",
             title = "短片录制测试",
             summary = "手动发起端侧画面短片测试",
             decision = "recorded",
             reason = "仅验证事件前后画面的保存和播放，不会发送 Bark 通知",
-            personCount = vision?.personCount ?: 0,
-            adultLikePersonCount = vision?.adultLikePersonCount ?: 0,
-            supervisionState = (vision?.supervisionState ?: SupervisionStateMachine.State.UNKNOWN)
-                .name.lowercase(),
-            cryScore = null
+            personCount = npuDetector?.personCount ?: 0
         )
         return recorder.capture(event.id)
     }
 
-    private fun checkedVisionDecision(vision: AlertVisionSnapshot?): AlertVisionSnapshot? {
-        vision ?: return null
-        val maxAgeMs = if (vision.refreshStatus in setOf(
-                "refreshed", "latest_frame", "current_state", "supervision_transition"
-            )) AlertVisionRefreshPolicy.MAX_SOURCE_AGE_MS else AlertVisionRefreshPolicy.RECENT_SOURCE_REUSE_MS
-        return AlertVisionRefreshPolicy.safeDecision(
-            vision,
-            AlertVisionRefreshPolicy.sourceAgeMs(
-                System.currentTimeMillis(), vision.sourceCapturedAt,
-                SystemClock.elapsedRealtime(), vision.sourceCapturedElapsedMs
-            ),
-            npuDetector?.modelLoaded == true, maxAgeMs
-        )
-    }
-
-    private fun visionDegradedReason(vision: AlertVisionSnapshot?): String? {
-        val current = vision ?: return null
-        val reason = when (current.degradedReason) {
-            "" -> return null
-            "source_expired" -> "源画面过期，历史成人证据已排除"
-            "detector_stopped" -> "人体检测已停止，本次陪护未知"
-            "fresh_capture_timeout_used_cache" -> "新帧等待到期，使用时效范围内已有画面"
-            "queue_deadline" -> "排队耗尽等待预算，未增加额外采集"
-            "capture_deadline", "total_deadline" -> "已用完视觉复核等待预算"
-            "no_analysis", "no_frame" -> "没有有效人体分析画面"
-            else -> "本次视觉复核未完整完成"
-        }
-        return if (current.sourceAgeMs >= 0L) "$reason，源画面年龄 ${current.sourceAgeMs}ms" else reason
-    }
-
     /**
-     * 正常守护在通知前复核成人陪护证据；仅音频守护不读取画面，哭声按安全侧处理。
-     * 两种模式都写入事件解释，并在同一 60 秒会话中最多通知一次。
+     * 动作事件：写入或合并 60 秒事件会话，创建/延长端侧短片，
+     * 并在未配置通知设备时只记录。
      */
-    private fun notifyGuardianEvent(
-        kind: String,
-        title: String,
-        summary: String,
-        cryScore: Float? = null,
-        visionOverride: AlertVisionSnapshot? = null,
-        decisionContext: String? = null
-    ) {
-        val operatingMode = guardianOperatingMode()
-        if (!GuardianModePolicy.audioEnabled(operatingMode)) return
-        if (kind == "motion" && !GuardianModePolicy.visualEnabled(operatingMode)) return
-
-        val audioOnly = operatingMode == GuardianOperatingMode.AUDIO_ONLY
-        val npu = npuDetector
-        val obtainedVision = if (audioOnly) null else {
-            visionOverride ?: npu?.refreshForAlert(GUARDIAN_VISION_REFRESH_TIMEOUT_MS)
-                ?: npu?.currentDecisionSnapshot("unavailable")
-        }
-        if (guardianOperatingMode() != operatingMode) return
-        val vision = checkedVisionDecision(obtainedVision)
-        val personCount = if (audioOnly) 0 else vision?.personCount ?: 0
-        val adultLikeCount = if (audioOnly) 0 else {
-            vision?.adultLikePersonCount ?: 0
-        }
-        val suppressed = if (audioOnly) false else {
-            vision?.notificationsSuppressed == true
-        }
+    private fun notifyMotionEvent() {
+        val state = deviceState ?: return
+        if (!state.motionDetectionEnabled) return
+        val personCount = npuDetector?.personCount ?: 0
         val configured = barkNotifier?.configured == true
-        val decision = when {
-            suppressed -> "suppressed"
-            configured -> "notified"
-            else -> "not_configured"
+        val decision = if (configured) "notified" else "not_configured"
+        val reason = if (configured) {
+            "画面检测到持续动作，已触发 Bark 通知"
+        } else {
+            "画面检测到持续动作，但尚未配置可用的通知设备"
         }
-        val decisionReason = when {
-            audioOnly && configured ->
-                "实体镜头罩已关闭，无法判断成人陪护；仅根据疑似哭声按安全侧发送通知"
-            audioOnly ->
-                "实体镜头罩已关闭，无法判断成人陪护；已记录疑似哭声，但尚未配置可用的通知设备"
-            suppressed && personCount >= 2 ->
-                "当前画面检测到 ${personCount} 人，按有人陪护处理，因此未发送通知"
-            suppressed && adultLikeCount > 0 ->
-                "当前检测到成人体型证据，按有人陪护处理，因此未发送通知"
-            suppressed ->
-                "刚刚确认过有人陪护，仍在离开缓冲期，因此未发送通知"
-            configured ->
-                "未检测到明确成人，已触发 Bark 通知"
-            else ->
-                "未检测到明确成人，但尚未配置可用的通知设备"
-        }
-        val refreshStatus = if (audioOnly) "lens_covered" else vision?.refreshStatus ?: "unavailable"
-        val refreshReason = when (refreshStatus) {
-            "lens_covered" -> "实体镜头罩关闭，本次未采集或分析画面"
-            "refreshed" -> "通知前已补跑一次新画面 NPU"
-            "recent_frame" -> "最近一次 NPU 画面不足 0.5 秒，直接复用同一陪护结果"
-            "latest_frame" -> "未在限时内取到新帧，已用最近画面补跑 NPU"
-            "supervision_transition" -> "成人离开后使用刚完成的陪护分析重新决策"
-            "timeout" ->
-                "NPU 补跑等待超过 ${GUARDIAN_VISION_REFRESH_TIMEOUT_MS}ms，仅接受 0.5 秒内已有证据，过期结果不抑制通知"
-            "no_frame" -> "当前没有可用新画面，过期人体结果不参与通知抑制"
-            "stale_frame" -> "源画面已过期，历史成人结果已排除，本次陪护未知"
-            "unavailable", "failed", "interrupted" -> "NPU 补跑不可用，过期人体结果不参与通知抑制"
-            else -> "NPU 补跑状态：$refreshStatus"
-        }
-        val reason = listOfNotNull(decisionReason, refreshReason, visionDegradedReason(vision), decisionContext)
-            .joinToString("；")
-        val mutation = guardianEventStore?.addOrMergeTriggered(
-            kind = kind,
-            summary = summary,
+        val mutation = eventStore?.addOrMergeTriggered(
+            kind = "motion",
+            summary = "画面检测到持续动作",
             decision = decision,
             reason = reason,
             personCount = personCount,
-            adultLikePersonCount = adultLikeCount,
-            supervisionState = if (audioOnly) {
-                SupervisionStateMachine.State.UNKNOWN.name.lowercase()
-            } else {
-                (vision?.supervisionState
-                    ?: SupervisionStateMachine.State.UNKNOWN).name.lowercase()
-            },
-            cryScore = cryScore,
-            visionRefreshStatus = refreshStatus,
-            visionAnalyzedAt = vision?.analyzedAt ?: 0L,
-            visionSourceCapturedAt = vision?.sourceCapturedAt ?: 0L,
-            visionInferenceMs = vision?.inferenceMs ?: 0L,
-            canNotify = !suppressed && configured,
-            captureClip = GuardianModePolicy.clipEnabled(operatingMode)
+            canNotify = configured,
+            captureClip = true
         )
-        if (GuardianModePolicy.clipEnabled(operatingMode)) mutation?.let {
+        mutation?.let { m ->
             when {
-                it.created -> eventClipRecorder?.capture(it.event.id)
-                it.event.clipStatus == GuardianEventStore.CLIP_NONE &&
-                    guardianEventStore?.requestClip(it.event.id) == true ->
-                    eventClipRecorder?.capture(it.event.id)
-                else -> eventClipRecorder?.extend(it.event.id)
+                m.created -> eventClipRecorder?.capture(m.event.id)
+                m.event.clipStatus == EventStore.CLIP_NONE && eventStore?.requestClip(m.event.id) == true ->
+                    eventClipRecorder?.capture(m.event.id)
+                else -> eventClipRecorder?.extend(m.event.id)
             }
-        }
-
-        if (suppressed) {
-            lastSuppressedAlertAt = System.currentTimeMillis()
-            Log.i(TAG, "检测到${title}，当前有人陪护，仅记录事件和短片，不发送 Bark")
-            return
         }
         if (mutation?.shouldNotify == true) {
-            val detail = if (audioOnly) {
-                "$summary；当前为仅音频守护，无法确认成人是否在场"
-            } else {
-                "$summary，打开控制页查看实时画面"
-            }
-            barkNotifier?.notify(title, detail)
+            barkNotifier?.notify("移动侦测：检测到动作", "画面检测到持续动作，打开控制页查看实时画面")
         } else if (configured) {
-            Log.i(TAG, "检测到$title，已合并到一分钟事件会话，不重复发送 Bark")
-        }
-    }
-
-    /**
-     * 稳定姿态首次进入风险候选时才到这里。影子模式和调试骨架始终不经过此方法；
-     * 即使用户手动打开姿态通知，只要当前检测到两人或成人证据也绝不外发。
-     */
-    private fun handlePostureTransition(
-        transition: PostureTransition,
-        snapshot: PoseAnalysisSnapshot
-    ) {
-        val state = deviceState ?: return
-        if (!state.poseNotificationsEnabled) return
-        if (!GuardianModePolicy.visualEnabled(guardianOperatingMode())) return
-        if (!PostureClassificationPolicy.isRisk(transition.current, state.poseSideRiskEnabled)) return
-
-        val now = System.currentTimeMillis()
-        val npu = npuDetector
-        val currentNpuVision = npu?.currentDecisionSnapshot()
-        val poseSourceAge = AlertVisionRefreshPolicy.sourceAgeMs(
-            now, snapshot.sourceCapturedAt, SystemClock.elapsedRealtime(), 0L
-        )
-        val poseEvidenceUsable = AlertVisionRefreshPolicy.sourceUsable(poseSourceAge)
-        val poseAdultPresent = poseEvidenceUsable &&
-            (snapshot.personCount >= 2 || snapshot.adultLikePersonCount > 0)
-        val currentNpuAdultPresent = (currentNpuVision?.personCount ?: 0) >= 2 ||
-            (currentNpuVision?.adultLikePersonCount ?: 0) > 0 ||
-            currentNpuVision?.notificationsSuppressed == true
-
-        // 已有成人证据时无需为通知补跑；证据消失且冷却期已过，才取新帧做最后复核。
-        if (!poseAdultPresent && !currentNpuAdultPresent &&
-            now - lastPostureAlertAt < POSTURE_ALERT_COOLDOWN_MS
-        ) {
-            Log.i(TAG, "姿态风险候选仍在 5 分钟冷却期，仅保留影子统计")
-            return
-        }
-        val vision = if (poseAdultPresent || currentNpuAdultPresent) {
-            currentNpuVision
-        } else {
-            npu?.refreshForAlert(GUARDIAN_VISION_REFRESH_TIMEOUT_MS)
-        }.let { checkedVisionDecision(it) }
-        if (!state.poseNotificationsEnabled || !GuardianModePolicy.visualEnabled(guardianOperatingMode())) return
-        val refreshedAdultPresent = (vision?.personCount ?: 0) >= 2 ||
-            (vision?.adultLikePersonCount ?: 0) > 0 || vision?.notificationsSuppressed == true
-        val poseEvidenceStillUsable = AlertVisionRefreshPolicy.sourceUsable(
-            AlertVisionRefreshPolicy.sourceAgeMs(
-                System.currentTimeMillis(), snapshot.sourceCapturedAt, SystemClock.elapsedRealtime(), 0L
-            )
-        )
-        val adultPresent = (poseEvidenceStillUsable &&
-            (snapshot.personCount >= 2 || snapshot.adultLikePersonCount > 0)) || refreshedAdultPresent
-
-        val personCount = maxOf(
-            if (poseEvidenceStillUsable) snapshot.personCount else 0,
-            vision?.personCount ?: 0
-        )
-        val adultLikeCount = maxOf(
-            if (poseEvidenceStillUsable) snapshot.adultLikePersonCount else 0,
-            vision?.adultLikePersonCount ?: 0
-        )
-        if (adultPresent && transition.previous == transition.current &&
-            now - lastPostureSuppressedAt < POSTURE_ALERT_COOLDOWN_MS
-        ) {
-            return
-        }
-        if (!adultPresent) lastPostureAlertAt = now else lastPostureSuppressedAt = now
-        val configured = barkNotifier?.configured == true
-        val decision = when {
-            adultPresent -> "suppressed"
-            configured -> "notified"
-            else -> "not_configured"
-        }
-        val postureName = when (transition.current) {
-            PostureLabel.PRONE -> "疑似俯卧"
-            PostureLabel.SIDE -> "疑似侧卧"
-            PostureLabel.SUPINE -> "疑似仰卧"
-            PostureLabel.UNKNOWN -> "姿态不明确"
-        }
-        val faceReason = when (snapshot.faceStatus) {
-            FaceVisibilityStatus.VISIBLE ->
-                "按需头部分析仍检出面部，面部可见性 ${"%.0f".format(snapshot.faceScore * 100)}%"
-            FaceVisibilityStatus.NOT_VISIBLE ->
-                "按需头部分析未确认面部可见，作为遮挡风险的附加证据"
-            FaceVisibilityStatus.NO_HEAD_CROP -> "关键点不足，未能可靠裁出头部区域"
-            FaceVisibilityStatus.MODEL_UNAVAILABLE -> "面部可见性模型当前不可用"
-            FaceVisibilityStatus.DISABLED -> "面部可见性分析未启用"
-            FaceVisibilityStatus.IDLE -> "本次没有运行面部可见性分析"
-        }
-        val refreshReason = when (vision?.refreshStatus) {
-            "refreshed" -> "通知前已补跑一次新画面人体 NPU"
-            "recent_frame" -> "最近一次人体 NPU 画面不足 0.5 秒，直接复用"
-            "latest_frame" -> "未及时取得新帧，已用最近画面补跑人体 NPU"
-            "timeout" ->
-                "人体 NPU 补跑超过 ${GUARDIAN_VISION_REFRESH_TIMEOUT_MS}ms，仅接受 0.5 秒内已有证据，过期结果不抑制通知"
-            "no_frame" -> "当前没有可用新画面，过期人体结果不参与通知抑制"
-            "stale_frame" -> "源画面已过期，历史成人结果已排除"
-            "unavailable", "failed", "interrupted" -> "人体 NPU 补跑不可用，过期人体结果不参与通知抑制"
-            "current_state" -> "使用时效范围内当前人体结果，无需重复补跑"
-            null -> "已有成人或陪护证据，无需为通知重复补跑人体 NPU"
-            else -> "人体 NPU 补跑状态：${vision.refreshStatus}"
-        }
-        val adultReason = when {
-            personCount >= 2 ->
-                "当前画面检测到至少两人，按成人陪护处理，未发送通知"
-            adultPresent -> "当前检测到成人体型或陪护缓冲证据，未发送通知"
-            configured -> "未检测到明确成人，实验性姿态通知已发送"
-            else -> "未检测到明确成人，但尚未配置可用通知设备"
-        }
-        val event = guardianEventStore?.addTriggered(
-            kind = "posture",
-            title = "宝宝守护：${postureName}候选",
-            summary = "连续 6 次分析中至少 5 次得到${postureName}标签",
-            decision = decision,
-            reason = listOfNotNull(adultReason, refreshReason, visionDegradedReason(vision), faceReason,
-                "这是 2D 关键点启发式，不是医学判断").joinToString("；"),
-            personCount = personCount,
-            adultLikePersonCount = adultLikeCount,
-            supervisionState = (vision?.supervisionState ?: SupervisionStateMachine.State.UNKNOWN)
-                .name.lowercase(),
-            cryScore = null
-        )
-        event?.let { eventClipRecorder?.capture(it.id) }
-        if (adultPresent) {
-            lastSuppressedAlertAt = now
-            Log.i(TAG, "检测到$postureName，但存在成人陪护证据，仅记录端侧事件")
-            return
-        }
-        if (configured) {
-            barkNotifier?.notify(
-                "宝宝守护：${postureName}候选",
-                "连续姿态分析得到风险候选；$faceReason。请打开实时画面人工确认"
-            )
-        }
-    }
-
-    private fun recordSupervisionTransition(
-        previous: SupervisionStateMachine.State,
-        current: SupervisionStateMachine.State,
-        observation: SupervisionStateMachine.Observation
-    ) {
-        if (!GuardianModePolicy.visualEnabled(guardianOperatingMode())) return
-        if (previous == current) return
-        if (current == SupervisionStateMachine.State.CAREGIVER_PRESENT) {
-            val reason = if (observation.totalPeople >= 2) {
-                "连续多帧检测到 ${observation.totalPeople} 人，确认有人陪护"
-            } else {
-                "连续多帧检测到成人体型证据，确认有人陪护"
-            }
-            guardianEventStore?.addState(
-                title = "通知已暂停",
-                summary = "检测到成人陪护",
-                decision = "suppressed",
-                reason = "$reason；动作和哭声仍继续记录",
-                personCount = observation.totalPeople,
-                adultLikePersonCount = observation.adultLikePeople,
-                supervisionState = current.name.lowercase()
-            )?.takeIf { !it.created }?.let { eventClipRecorder?.extend(it.event.id) }
-        } else if (previous == SupervisionStateMachine.State.CAREGIVER_PRESENT) {
-            guardianEventStore?.addState(
-                title = "通知已恢复",
-                summary = "未再检测到明确成人",
-                decision = "armed",
-                reason = "陪护证据消失并经过 20 秒缓冲期，动作或哭声事件将重新触发通知",
-                personCount = observation.totalPeople,
-                adultLikePersonCount = observation.adultLikePeople,
-                supervisionState = current.name.lowercase()
-            )?.takeIf { !it.created }?.let { eventClipRecorder?.extend(it.event.id) }
-
-            // 哭声和动作检测器只在一个事件的上升沿回调。若事件开始时成人在场，
-            // 持续信号在成人离开后不会自然产生第二个上升沿，因此在陪护缓冲结束时
-            // 用这次刚完成的 NPU 结果重新决策一次，且不在 NPU 单线程中再次排队等待。
-            val now = System.currentTimeMillis()
-            val cry = cryDetector
-            val motion = motionDetector
-            val cryContinues = cry?.hasRecentEvidence(now) == true
-            val motionContinues = motion?.hasRecentEvidence(now) == true
-            if (cryContinues || motionContinues) {
-                val both = cryContinues && motionContinues
-                notifyGuardianEvent(
-                    kind = if (cryContinues) "cry" else "motion",
-                    title = when {
-                        both -> "宝宝守护：持续哭声和动作"
-                        cryContinues -> "宝宝守护：持续疑似哭声"
-                        else -> "宝宝守护：持续动作"
-                    },
-                    summary = when {
-                        both -> "成人离开后，画面动作和疑似哭声仍在持续"
-                        cryContinues -> "成人离开后，本地音频模型仍检测到哭声候选"
-                        else -> "成人离开后，画面仍检测到持续动作"
-                    },
-                    cryScore = cry?.lastCryScore?.takeIf { cryContinues && it > 0f },
-                    visionOverride = npuDetector?.currentDecisionSnapshot("supervision_transition"),
-                    decisionContext = "陪护证据消失并结束 20 秒缓冲后，持续信号已自动重新评估"
-                )
-            }
+            Log.i(TAG, "检测到动作，已合并到一分钟事件会话，不重复发送 Bark")
         }
     }
 
@@ -1296,13 +837,16 @@ class MonitorService : Service() {
     private fun startEncoderConsumers(s: CameraStreamer, encoder: H264Encoder) {
         // 内置 RTSP 直推：使用 MediaCodec 原始 PTS，避免裸流经过
         // HTTP/ffmpeg 后时间戳成批、浏览器出现周期性停顿。
-        if (resourcesClosing || healthScheduler.isShutdown || streamer !== s || s.currentStreamingEncoder !== encoder || !videoRuntimeMode.needsVideo ||
+        if (resourcesClosing || runtimeScheduler.isShutdown || streamer !== s || s.currentStreamingEncoder !== encoder || !videoRuntimeMode.needsVideo ||
             deviceState?.captureEnabled != true || deviceState?.privacyMode != false) return
         rtspPublisher?.stop()
-        val pub = RtspPublisher(encoder, path = "cam")
+        val creds = credentialsStore?.get()
+        val pubUser = creds?.username ?: ""
+        val pubPass = tokenManager?.issueVideoToken() ?: ""
+        val pub = RtspPublisher(encoder, path = "cam", user = pubUser, password = pubPass)
         pub.start()
         rtspPublisher = pub
-        if (GuardianModePolicy.clipEnabled(guardianOperatingMode())) {
+        if (deviceState?.motionDetectionEnabled == true) {
             // 快速暂停/恢复时，旧编码器可能尚未关闭；短片缓存须换绑到新实例。
             eventClipRecorder?.stop()
             eventClipRecorder?.start(encoder)

@@ -11,14 +11,15 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import E11ApiClient, E11AuthenticationError, E11ConnectionError
-from .const import CONF_API_PORT, CONF_RTSP_PORT, CONF_TOKEN
-from .coordinator import E11DataUpdateCoordinator
+from .const import CONF_API_PORT, CONF_PASSWORD, CONF_RTSP_PORT, CONF_USERNAME
+from .coordinator import E11AuxDataCoordinator, E11DataUpdateCoordinator
 
 PLATFORMS = [
     "binary_sensor",
     "button",
     "camera",
     "light",
+    "number",
     "select",
     "sensor",
     "switch",
@@ -31,6 +32,7 @@ class E11RuntimeData:
 
     client: E11ApiClient
     coordinator: E11DataUpdateCoordinator
+    aux: E11AuxDataCoordinator
     info: dict
 
 
@@ -41,18 +43,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.data[CONF_HOST],
         entry.data[CONF_API_PORT],
         entry.data[CONF_RTSP_PORT],
-        entry.data.get(CONF_TOKEN, ""),
+        entry.data[CONF_USERNAME],
+        entry.data[CONF_PASSWORD],
     )
     try:
+        await client.async_login()
         info = await client.async_info()
         coordinator = E11DataUpdateCoordinator(hass, entry, client)
+        aux = E11AuxDataCoordinator(hass, entry, client)
         await coordinator.async_config_entry_first_refresh()
+        await aux.async_config_entry_first_refresh()
     except E11AuthenticationError as err:
         raise ConfigEntryAuthFailed(str(err)) from err
     except E11ConnectionError as err:
         raise ConfigEntryNotReady(str(err)) from err
 
-    entry.runtime_data = E11RuntimeData(client, coordinator, info)
+    entry.runtime_data = E11RuntimeData(client, coordinator, aux, info)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True

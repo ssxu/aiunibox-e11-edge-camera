@@ -27,6 +27,7 @@ local.properties
 *.env
 *.env.*
 *.log
+log/
 
 # Local-only model inputs, calibration media, device captures and event evidence.
 models/

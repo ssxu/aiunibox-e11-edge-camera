@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 
@@ -12,7 +13,7 @@ class E11ApiError(Exception):
 
 
 class E11AuthenticationError(E11ApiError):
-    """API token was rejected."""
+    """API credentials were rejected."""
 
 
 class E11ConnectionError(E11ApiError):
@@ -20,7 +21,11 @@ class E11ConnectionError(E11ApiError):
 
 
 class E11ApiClient:
-    """Small async client for the device-local API."""
+    """Small async client for the device-local API.
+
+    Authenticates with username/password via /api/login to obtain a bearer token,
+    and re-logs in automatically when the token is rejected.
+    """
 
     def __init__(
         self,
@@ -28,13 +33,16 @@ class E11ApiClient:
         host: str,
         api_port: int,
         rtsp_port: int,
-        token: str,
+        username: str,
+        password: str,
     ) -> None:
         self._session = session
         self.host = host
         self.api_port = api_port
         self.rtsp_port = rtsp_port
-        self.token = token
+        self.username = username
+        self.password = password
+        self._token: str | None = None
 
     @property
     def base_url(self) -> str:
@@ -43,13 +51,39 @@ class E11ApiClient:
 
     @property
     def rtsp_url(self) -> str:
-        """Return RTSP stream URL."""
-        return f"rtsp://{self.host}:{self.rtsp_port}/cam"
+        """Return an RTSP stream URL carrying the device credentials."""
+        user = quote(self.username, safe="")
+        pw = quote(self.password, safe="")
+        return f"rtsp://{user}:{pw}@{self.host}:{self.rtsp_port}/cam"
 
     @property
     def headers(self) -> dict[str, str]:
         """Return request authorization headers."""
-        return {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        return {"Authorization": f"Bearer {self._token}"} if self._token else {}
+
+    async def async_login(self) -> None:
+        """Exchange username/password for a bearer token."""
+        try:
+            timeout = aiohttp.ClientTimeout(total=10)
+            async with self._session.post(
+                f"{self.base_url}/api/login",
+                json={"username": self.username, "password": self.password},
+                timeout=timeout,
+            ) as response:
+                if response.status == 401:
+                    raise E11AuthenticationError("用户名或密码无效")
+                if response.status >= 400:
+                    raise E11ApiError(
+                        f"设备返回 HTTP {response.status}: {await response.text()}"
+                    )
+                payload = await response.json(content_type=None)
+        except E11ApiError:
+            raise
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise E11ConnectionError(str(err)) from err
+        if not payload.get("ok"):
+            raise E11ApiError(payload.get("error", "登录失败"))
+        self._token = payload.get("token")
 
     async def _request(
         self,
@@ -58,6 +92,8 @@ class E11ApiClient:
         *,
         binary: bool = False,
     ) -> Any:
+        if self._token is None:
+            await self.async_login()
         try:
             timeout = aiohttp.ClientTimeout(total=10)
             async with self._session.get(
@@ -67,7 +103,26 @@ class E11ApiClient:
                 timeout=timeout,
             ) as response:
                 if response.status == 401:
-                    raise E11AuthenticationError("API Token 无效")
+                    # token 失效（过期或改密）：重登一次后重试。
+                    await self.async_login()
+                    async with self._session.get(
+                        f"{self.base_url}{path}",
+                        params=params,
+                        headers=self.headers,
+                        timeout=timeout,
+                    ) as retry:
+                        if retry.status == 401:
+                            raise E11AuthenticationError("用户名或密码无效")
+                        if retry.status >= 400:
+                            raise E11ApiError(
+                                f"设备返回 HTTP {retry.status}: {await retry.text()}"
+                            )
+                        if binary:
+                            return await retry.read()
+                        payload = await retry.json(content_type=None)
+                        if payload.get("ok") is False:
+                            raise E11ApiError(payload.get("error", "设备拒绝请求"))
+                        return payload
                 if response.status >= 400:
                     raise E11ApiError(
                         f"设备返回 HTTP {response.status}: {await response.text()}"
@@ -125,6 +180,10 @@ class E11ApiClient:
         """Enable or disable privacy mode."""
         await self._request("/api/privacy", {"on": str(enabled).lower()})
 
+    async def async_screen(self, enabled: bool) -> None:
+        """Turn the device's own screen on or off."""
+        await self._request("/api/screen", {"on": str(enabled).lower()})
+
     async def async_preset(self, action: str, name: str = "home") -> None:
         """Save or move to a software preset."""
         await self._request("/api/preset", {"action": action, "name": name})
@@ -132,3 +191,37 @@ class E11ApiClient:
     async def async_soft_zero(self) -> None:
         """Declare the current pan angle as software zero."""
         await self._request("/api/position", {"action": "zero"})
+
+    async def async_capture(self, enabled: bool) -> dict[str, Any]:
+        """Enable or disable local camera capture."""
+        return await self._request("/api/capture", {"on": str(enabled).lower()})
+
+    async def async_motion(
+        self,
+        *,
+        enabled: bool | None = None,
+        sensitivity: int | None = None,
+    ) -> dict[str, Any]:
+        """Change motion detection settings and return the current state."""
+        params: dict[str, Any] = {}
+        if enabled is not None:
+            params["on"] = str(enabled).lower()
+        if sensitivity is not None:
+            params["sensitivity"] = int(sensitivity)
+        return await self._request("/api/motion", params or None)
+
+    async def async_vision(self) -> dict[str, Any]:
+        """Read enabled vision classes and recent detections."""
+        return await self._request("/api/vision")
+
+    async def async_storage(self) -> dict[str, Any]:
+        """Read clip storage summary, SMB config and retention days."""
+        return await self._request("/api/storage")
+
+    async def async_set_retention_days(self, days: int) -> dict[str, Any]:
+        """Set how many days clips are kept; 0 means no day-based limit."""
+        return await self._request("/api/storage", {"retentionDays": int(days)})
+
+    async def async_clear_clips(self) -> dict[str, Any]:
+        """Delete every stored clip while keeping the event timeline."""
+        return await self._request("/api/events", {"clearClips": "true"})

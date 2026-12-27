@@ -42,7 +42,7 @@ HLS 使用普通 fMP4 分片，优先兼容多层 HTTP 代理；通常会比内�
 
 ## 音频说明
 
-网页不提供语音对讲；哭声检测在设备本地运行，视频远程访问仍使用同源 HLS。
+网页不提供语音对讲；视频远程访问仍使用同源 HLS。
 
 ## 部署与检查
 
@@ -50,13 +50,13 @@ HLS 使用普通 fMP4 分片，优先兼容多层 HTTP 代理；通常会比内�
 模块，更新模块目录中的 `service.sh`；不要与 `service.d` 版本同时运行。设备端检查：
 
 ```bash
-adb shell su -c "ss -lnt | grep -E ':8080|:8443|:8554|:8888|:8889'"
-adb shell su -c "busybox wget -qO- http://127.0.0.1:8888/cam/index.m3u8 | head"
-adb shell su -c "busybox wget -qO- http://127.0.0.1:8080/media/cam/index.m3u8 | head"
+adb shell su -c "ss -lnt | grep -E ':8080|:8554|:8888|:8889'"
+adb shell su -c "busybox wget -qO- --header 'Authorization: Basic YWRtaW46YWRtaW4=' http://127.0.0.1:8888/cam/index.m3u8 | head"
 ```
 
-后两条都应以 `#EXTM3U` 开头。控制页显示“HLS · 远程兼容”后，再从极空间远程入口
-确认画面、东八区画面内时间戳、全屏和画中画。
+后一条应以 `#EXTM3U` 开头（默认 admin/admin 的 Basic 鉴权）。控制页显示
+“HLS · 远程兼容”后，再从极空间远程入口确认画面、东八区画面内时间戳、全屏和画中画。
 
-控制 API 的 Bearer Token 不覆盖 `/media/cam/`，这与原 MediaMTX WebRTC 播放端口的
-认证边界一致。该方案面向用户自行管理的家庭网络和远程访问通道。
+视频流（RTSP / HLS / WebRTC）通过 MediaMTX `authMethod: http` 回调应用鉴权，与控制页
+共用同一套用户名密码。浏览器 HLS 经同源 `/media/cam/` 代理，登录时下发 HttpOnly cookie，
+代理自动注入鉴权头。该方案面向用户自行管理的家庭网络和远程访问通道。

@@ -7,10 +7,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 宝宝守护：基于帧差的动作检测。
+ * 移动侦测：基于帧差的动作检测。
  *
  * 每秒按需获取 CameraStreamer 的 JPEG 快照做降采样帧差，
- * 不触碰 30fps 零拷贝编码路径。宝宝翻身/醒来是持续数秒的动作，
+ * 不触碰 30fps 零拷贝编码路径。持续数秒的动作，
  * 1 秒采样粒度足够。
  *
  * 判定：同时比较相邻 1 秒帧差和约 5 秒累计帧差。常规动作走 15 秒投票，
@@ -39,8 +39,6 @@ class MotionDetector(
 
         private const val LAG_MIN_FRAMES = 5
         private const val LAG_HISTORY_LIMIT = 5
-
-        private const val HISTORY_LIMIT = 20
     }
 
     @Volatile
@@ -57,10 +55,6 @@ class MotionDetector(
         quietReset = 6
     )
     private val lagFrames = ArrayDeque<IntArray>()
-    private val events = ArrayDeque<Long>()
-
-    @Volatile
-    private var lastMotionEvidenceAt = 0L
 
     val isActive: Boolean
         get() = trigger.isActive || fastTrigger.isActive
@@ -87,17 +81,9 @@ class MotionDetector(
         resetMotionState()
     }
 
-    fun lastEventAt(): Long? = synchronized(events) { events.lastOrNull() }
-
-    fun recentEvents(): List<Long> = synchronized(events) { events.toList() }
-
-    /** 成人离开时只重评估最近数秒仍有帧差证据的动作会话。 */
-    fun hasRecentEvidence(now: Long = System.currentTimeMillis(), maxAgeMs: Long = 6_000L): Boolean =
-        isActive && lastMotionEvidenceAt > 0L && now - lastMotionEvidenceAt in 0..maxAgeMs
-
     private fun tick() {
         if (!running.get()) return
-        // 等待相机的单帧请求放在状态锁外，停止守护不必等待取帧超时。
+        // 等待相机的单帧请求放在状态锁外，停止检测不必等待取帧超时。
         val source = try {
             if (motor.isBusy()) null else streamer.requestJpegSnapshot()
         } catch (e: Exception) {
@@ -142,20 +128,12 @@ class MotionDetector(
             reference = gray
             lagFrames.addLast(gray)
             while (lagFrames.size > LAG_HISTORY_LIMIT) lagFrames.removeFirst()
-            val threshold = RATIO_THRESHOLDS[state.babySensitivity.coerceIn(0, 2)]
+            val threshold = RATIO_THRESHOLDS[state.motionSensitivity.coerceIn(0, 2)]
             val signal = MotionSignalPolicy.evaluate(shortRatio, lagRatio, threshold)
-            if (signal.regularActive || signal.strongActive) {
-                lastMotionEvidenceAt = System.currentTimeMillis()
-            }
             val wasActive = isActive
             val regularRising = trigger.push(signal.regularActive)
             val fastRising = fastTrigger.push(signal.strongActive)
             if (!wasActive && isActive && (regularRising || fastRising)) {
-                val now = System.currentTimeMillis()
-                synchronized(events) {
-                    events.addLast(now)
-                    while (events.size > HISTORY_LIMIT) events.removeFirst()
-                }
                 // 触发瞬间请求 I 帧，让此刻进来的观看者立刻出画面。
                 streamer.h264Encoder?.requestKeyFrame()
                 try {
@@ -179,7 +157,6 @@ class MotionDetector(
         lagFrames.clear()
         trigger.reset()
         fastTrigger.reset()
-        lastMotionEvidenceAt = 0L
     }
 
     /** JPEG → 灰度数组。640×480 快照用 inSampleSize=8 直接解码到 80×60。 */

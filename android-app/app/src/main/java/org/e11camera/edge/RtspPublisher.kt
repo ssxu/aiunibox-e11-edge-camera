@@ -26,11 +26,16 @@ class RtspPublisher(
     private val encoder: H264Encoder,
     private val host: String = "127.0.0.1",
     private val port: Int = 8554,
-    private val path: String = "cam"
+    private val path: String = "cam",
+    private val user: String = "",
+    private val password: String = ""
 ) {
     companion object {
         private const val TAG = "RtspPublisher"
     }
+
+    /** RTSP URL 前缀；凭证通过 Authorization header 发送，URL 不带 userinfo。 */
+    private val urlBase: String = "rtsp://$host:$port/$path"
 
     private val executor = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
@@ -113,19 +118,19 @@ class RtspPublisher(
             // RTSP 握手
             var cseq = 1
             // OPTIONS
-            sendRtsp(os, "OPTIONS rtsp://$host:$port/$path RTSP/1.0", cseq++, "")
+            sendRtsp(os, "OPTIONS $urlBase RTSP/1.0", cseq++, "")
             val optionsResp = readResponse(reader)
             ensureOk("OPTIONS", optionsResp)
             Log.d(TAG, "OPTIONS resp: ${optionsResp.take(100)}")
             // ANNOUNCE
-            sendRtsp(os, "ANNOUNCE rtsp://$host:$port/$path RTSP/1.0", cseq++,
+            sendRtsp(os, "ANNOUNCE $urlBase RTSP/1.0", cseq++,
                 "Content-Type: application/sdp\r\nContent-Length: ${sdp.length}\r\n\r\n$sdp")
             val announceResp = readResponse(reader)
             ensureOk("ANNOUNCE", announceResp)
             Log.d(TAG, "ANNOUNCE resp: ${announceResp.take(100)}")
             // SETUP（TCP interleaved 模式）
             val setupResp = sendAndRead(os, reader, cseq++,
-                "SETUP rtsp://$host:$port/$path/streamid=0 RTSP/1.0",
+                "SETUP $urlBase/streamid=0 RTSP/1.0",
                 "Transport: RTP/AVP/TCP;unicast;interleaved=0-1;mode=record")
             ensureOk("SETUP", setupResp)
             Log.d(TAG, "SETUP resp: $setupResp")
@@ -134,7 +139,7 @@ class RtspPublisher(
             Log.i(TAG, "RTSP 会话建立 session=$session")
 
             // RECORD
-            sendRtsp(os, "RECORD rtsp://$host:$port/$path RTSP/1.0", cseq++,
+            sendRtsp(os, "RECORD $urlBase RTSP/1.0", cseq++,
                 "Session: $session\r\nRange: npt=0.000-")
             val recordResp = readResponse(reader)
             ensureOk("RECORD", recordResp)
@@ -210,7 +215,7 @@ class RtspPublisher(
 
             // TEARDOWN
             try {
-                sendRtsp(os, "TEARDOWN rtsp://$host:$port/$path RTSP/1.0", cseq++,
+                sendRtsp(os, "TEARDOWN $urlBase RTSP/1.0", cseq++,
                     "Session: $session")
             } catch (_: Exception) {}
         } finally {
@@ -242,10 +247,15 @@ class RtspPublisher(
     }
 
     private fun sendRtsp(os: OutputStream, request: String, cseq: Int, extra: String) {
+        val authHeader = if (user.isNotBlank() && password.isNotBlank()) {
+            "Authorization: Basic " +
+                base64Encode("$user:$password".toByteArray(Charsets.UTF_8)) + "\r\n"
+        } else ""
         val msg = buildString {
             append(request).append("\r\n")
             append("CSeq: ").append(cseq).append("\r\n")
             append("User-Agent: AIUniBOXE11EdgeCamera\r\n")
+            append(authHeader)
             when {
                 extra.isEmpty() -> append("\r\n")
                 // extra 已包含“头部 + 空行 + 正文”，正文后不能再附加空请求。

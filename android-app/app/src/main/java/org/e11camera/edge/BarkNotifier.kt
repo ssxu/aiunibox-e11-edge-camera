@@ -99,7 +99,7 @@ class BarkNotifier(private val state: DeviceStateStore) {
                     .buildUpon()
                     .appendPath(title)
                     .appendPath(body)
-                    .appendQueryParameter("group", "宝宝守护")
+                    .appendQueryParameter("group", "移动侦测")
                     .appendQueryParameter("level", "timeSensitive")
                     .appendQueryParameter("isArchive", "1")
                     .build()

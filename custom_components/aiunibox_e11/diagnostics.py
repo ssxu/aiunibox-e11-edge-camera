@@ -6,7 +6,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.redact import async_redact_data
 
-TO_REDACT = {"token", "ip", "host"}
+TO_REDACT = {"token", "password", "ip", "host"}
 
 
 async def async_get_config_entry_diagnostics(

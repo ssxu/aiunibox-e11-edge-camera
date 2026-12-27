@@ -37,7 +37,6 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
 
     private var permissionGranted = mutableStateOf(false)
-    private var microphonePermissionGranted = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,7 +57,6 @@ class MainActivity : ComponentActivity() {
                     AppScreen(
                         ip = NetworkUtil.getIpAddress(this),
                         permissionGranted = permissionGranted.value,
-                        microphonePermissionGranted = microphonePermissionGranted.value,
                         onRequestPermission = { requestPermission() },
                         onStartService = { startMonitorService() },
                         onStopService = { stopMonitorService() }
@@ -72,17 +70,11 @@ class MainActivity : ComponentActivity() {
         permissionGranted.value = ContextCompat.checkSelfPermission(
             this, Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
-        microphonePermissionGranted.value = ContextCompat.checkSelfPermission(
-            this, Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun requestPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            requestPermissions(
-                arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO),
-                1
-            )
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
         }
     }
 
@@ -112,29 +104,17 @@ class MainActivity : ComponentActivity() {
 private fun AppScreen(
     ip: String,
     permissionGranted: Boolean,
-    microphonePermissionGranted: Boolean,
     onRequestPermission: () -> Unit,
     onStartService: () -> Unit,
     onStopService: () -> Unit
 ) {
     var serviceRunning by remember { mutableStateOf(MonitorService.instance != null) }
-    var babyStatus by remember { mutableStateOf("") }
     val url = remember(ip) { "http://$ip:${MonitorService.PORT}" }
 
     LaunchedEffect(Unit) {
         while (true) {
             val svc = MonitorService.instance
             serviceRunning = svc?.isWebRunning() == true
-            babyStatus = if (svc == null || !svc.isBabyModeEnabled()) {
-                ""
-            } else {
-                when {
-                    svc.isBabyCryActive() -> "宝宝守护：开启 · 检测到哭声"
-                    svc.isBabyMotionActive() -> "宝宝守护：开启 · 检测到活动"
-                    svc.isPrivacyModeOn() -> "宝宝守护：开启 · 隐私模式暂停"
-                    else -> "宝宝守护：开启 · 监测中"
-                }
-            }
             delay(1000)
         }
     }
@@ -173,24 +153,13 @@ private fun AppScreen(
         // 权限提示
         if (!permissionGranted) {
             Text(
-                "需要摄像头权限；双向语音还需要麦克风权限",
+                "需要摄像头权限",
                 color = MaterialTheme.colorScheme.error,
                 fontSize = 14.sp
             )
             Spacer(Modifier.height(8.dp))
             Button(onClick = onRequestPermission) {
                 Text("授予权限")
-            }
-            Spacer(Modifier.height(24.dp))
-        } else if (!microphonePermissionGranted) {
-            Text(
-                "麦克风未授权：哭声检测和网页监听不可用",
-                color = MaterialTheme.colorScheme.error,
-                fontSize = 14.sp
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(onClick = onRequestPermission) {
-                Text("授予麦克风权限")
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -223,14 +192,6 @@ private fun AppScreen(
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (babyStatus.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        babyStatus,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
             }
         }
 

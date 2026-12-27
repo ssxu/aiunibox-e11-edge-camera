@@ -72,11 +72,10 @@ adb shell su -c '
 直接读取兜底，超过 35 秒的标记自动失效。`/sdcard/e11_edge_camera_watching`
 不再参与观看状态判断。APK 和所有脚本需要一起更新。
 
-内部 API 使用 `Authorization: Bearer`，token 从
-`/data/local/tmp/e11-edge-camera/api_token` 读取，不写入 URL 或日志。优先使用
-Magisk BusyBox 的 `wget`（带 3 秒超时），兼容支持 header 的系统 BusyBox、curl
-和 toybox wget。读者变更使用 BusyBox `flock` 串行处理。缺少必要工具时启动脚本
-会报告原因并停止，避免错误地循环重启应用。
+内部 API 端点 `/api/stream-demand`、`/api/runtime-health` 仅本机（127.0.0.1）可访问，
+免 Token，供 root 守护脚本调用。优先使用 Magisk BusyBox 的 `wget`（带 3 秒超时），
+兼容系统 BusyBox、curl 和 toybox wget。读者变更使用 BusyBox `flock` 串行处理。缺少
+必要工具时启动脚本会报告原因并停止，避免错误地循环重启应用。
 
 守护状态保存在 `/data/local/tmp/e11-edge-camera/watchdog.state`，内容同时记录本次
 boot ID 和 PID。旧版 `/data/local/tmp/e11_camera_watchdog.pid` 会在启动时自动清理。

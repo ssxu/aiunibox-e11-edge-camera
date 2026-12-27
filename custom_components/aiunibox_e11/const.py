@@ -12,4 +12,5 @@ UPDATE_INTERVAL = timedelta(seconds=5)
 
 CONF_API_PORT = "api_port"
 CONF_RTSP_PORT = "rtsp_port"
-CONF_TOKEN = "token"
+CONF_USERNAME = "username"
+CONF_PASSWORD = "password"

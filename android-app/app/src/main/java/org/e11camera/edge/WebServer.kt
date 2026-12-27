@@ -8,7 +8,6 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.FileInputStream
 import java.io.FilterInputStream
-import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -26,13 +25,11 @@ import java.net.URL
  *  GET /api/filllight    ?level=0-255
  *  GET /api/ircut        ?on=true|false
  *  GET /api/scene        ?mode=0|1|2
- *  GET /api/baby         守护、镜头罩、Pose/面部实验开关（无参数=查询）
- *  GET /api/pose-feedback ?value=correct|incorrect，保存最近姿态的人工反馈
- *  GET /api/pose-selftest 单次模型冒烟；不启动守护、不通知、不计入 24 小时样本
- *  GET /api/calibration  ?action=ambient|adult|cancel|reset，场景校准不保存音视频
+ *  GET /api/privacy      ?on=true|false
+ *  GET /api/screen       ?on=true|false（无参数=查询屏幕电源状态）
+ *  GET /api/motion       ?on=true|false ?sensitivity=0-2 ?roi=x,y,w,h（无参数=查询）
  *  GET /api/notify       ?add=KEY[&name=备注] ?remove=KEY ?toggle=KEY&on= ?test=KEY|all
  *  GET /api/events       解释时间线；?deleteClip=EVENT_ID 或 ?clearClips=true 清理端侧短片
- *  GET /api/health       滚动 24 小时摄像头、NPU、音频与存储健康统计
  *  GET /event-clip       ?id=EVENT_ID，支持 HTTP Range
  *  GET /api/status       状态 JSON
  */
@@ -63,22 +60,28 @@ class WebServer(
             when {
                 uri == "/" || uri == "/index.html" -> serveIndex()
                 uri == "/api/info" -> apiInfo()
+                uri == "/api/login" -> apiLogin(session)
                 uri == HlsProxyPolicy.PUBLIC_CAMERA_PREFIX ||
                     uri.startsWith("${HlsProxyPolicy.PUBLIC_CAMERA_PREFIX}/") ->
                     serveHlsProxy(session)
+                uri == "/api/media-auth" -> {
+                    if (!security.isLocal(session)) unauthorized() else apiMediaAuth(session)
+                }
+                uri == "/api/stream-demand" -> {
+                    if (!security.isLocal(session)) unauthorized() else {
+                        val enabled = params["on"]?.toBooleanStrictOrNull()
+                        json(JSONObject().put("ok", enabled != null &&
+                            MonitorService.instance?.renewMediaDemand(enabled) == true).toString())
+                    }
+                }
+                uri == "/api/runtime-health" -> {
+                    if (!security.isLocal(session)) unauthorized() else apiRuntimeHealth()
+                }
                 !security.isAuthorized(session) -> unauthorized()
                 uri == "/stream" -> serveMjpeg()
                 uri == "/snapshot" -> serveSnapshot()
                 uri == "/h264" -> serveH264()
-                uri == "/api/runtime-health" -> apiRuntimeHealth()
-                uri == "/api/stream-demand" -> {
-                    val enabled = params["on"]?.toBooleanStrictOrNull()
-                    json(JSONObject().put("ok", enabled != null &&
-                        MonitorService.instance?.renewMediaDemand(enabled) == true).toString())
-                }
-                uri == "/api/vision-selftest" -> json(
-                    MonitorService.instance?.runVisionSelfTest()?.toString()
-                        ?: """{"ok":false,"error":"service_unavailable"}""")
+                uri == "/api/password" -> apiPassword(session)
                 uri == "/event-clip" -> serveEventClip(params["id"], session.headers["range"])
                 uri.startsWith("/api/motor") -> apiMotor(params)
                 uri.startsWith("/api/preset") -> apiPreset(params)
@@ -96,13 +99,12 @@ class WebServer(
                         .put("captureEnabled", state.captureEnabled).toString())
                 }
                 uri.startsWith("/api/privacy") -> apiPrivacy(params)
-                uri.startsWith("/api/baby") -> apiBaby(params)
-                uri.startsWith("/api/pose-feedback") -> apiPoseFeedback(params)
-                uri.startsWith("/api/pose-selftest") -> apiPoseSelfTest()
-                uri.startsWith("/api/calibration") -> apiCalibration(params)
+                uri.startsWith("/api/screen") -> apiScreen(params)
+                uri.startsWith("/api/motion") -> apiMotion(params)
+                uri.startsWith("/api/vision") -> apiVision(params)
+                uri.startsWith("/api/storage") -> apiStorage(params)
                 uri.startsWith("/api/notify") -> apiNotify(params)
                 uri.startsWith("/api/events") -> apiEvents(params)
-                uri.startsWith("/api/health") -> apiHealth()
                 uri.startsWith("/api/status") -> apiStatus()
                 else -> newFixedLengthResponse(
                     Response.Status.NOT_FOUND, MIME_PLAINTEXT, "404"
@@ -231,6 +233,9 @@ class WebServer(
             "无效的 HLS 路径"
         )
 
+        // 视频鉴权：cookie 里的 videoToken 有效才代理，否则 401。
+        val videoToken = videoTokenFromCookie(session) ?: return unauthorized()
+
         val lease = MonitorService.instance?.acquireVideoDemand() ?: return mediaPaused()
         var connection: HttpURLConnection? = null
         return try {
@@ -243,6 +248,14 @@ class WebServer(
             for (header in listOf("accept", "range", "if-none-match", "if-modified-since", "user-agent")) {
                 session.headers[header]?.let { upstreamConnection.setRequestProperty(header, it) }
             }
+            // 注入 MediaMTX Basic Auth（username:videoToken），media-auth 回调校验 videoToken。
+            val creds = "${security.credentials.get().username}:$videoToken"
+            upstreamConnection.setRequestProperty(
+                "Authorization",
+                "Basic " + android.util.Base64.encodeToString(
+                    creds.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
+                )
+            )
 
             val code = upstreamConnection.responseCode
             val status = Response.Status.lookup(code) ?: Response.Status.SERVICE_UNAVAILABLE
@@ -554,28 +567,90 @@ class WebServer(
         )
     }
 
-    /** 宝宝守护：开关、镜头罩、灵敏度、监测区域和可选 Pose 实验；无参数时查询。 */
-    private fun apiBaby(p: Map<String, String>): Response {
+    /**
+     * 屏幕电源与节能策略。
+     * 无参数：查询屏幕状态和策略；?on=true|false 手动开关；
+     * ?dayIdleMinutes=0-1440&nightIdleMinutes=0-1440&nightEnabled=true|false
+     * &nightStart=HH:mm&nightEnd=HH:mm&personWakeEnabled=true|false 保存策略。
+     * idleMinutes 作为 dayIdleMinutes 的兼容别名。
+     */
+    private fun apiScreen(p: Map<String, String>): Response {
+        val service = MonitorService.instance
+            ?: return json("""{"ok":false,"error":"service_unavailable"}""")
+
+        val on = p["on"]?.toBooleanStrictOrNull()
+        if (on != null) {
+            val screenOn = if (on) ScreenController.turnOn() else ScreenController.turnOff()
+            return screenPolicyJson(service, screenOn)
+        }
+
+        val dayRaw = p["dayIdleMinutes"] ?: p["idleMinutes"]
+        val dayIdle = dayRaw?.toIntOrNull()
+        if (dayRaw != null && (dayIdle == null || dayIdle !in 0..1440)) {
+            return json("""{"ok":false,"error":"invalid_day_idle_minutes"}""")
+        }
+        val nightIdleRaw = p["nightIdleMinutes"]
+        val nightIdle = nightIdleRaw?.toIntOrNull()
+        if (nightIdleRaw != null && (nightIdle == null || nightIdle !in 0..1440)) {
+            return json("""{"ok":false,"error":"invalid_night_idle_minutes"}""")
+        }
+        val nightStart = p["nightStart"]
+        if (nightStart != null && !ScreenPolicy.isValidTime(nightStart)) {
+            return json("""{"ok":false,"error":"invalid_night_start"}""")
+        }
+        val nightEnd = p["nightEnd"]
+        if (nightEnd != null && !ScreenPolicy.isValidTime(nightEnd)) {
+            return json("""{"ok":false,"error":"invalid_night_end"}""")
+        }
+        val nightEnabled = p["nightEnabled"]?.toBooleanStrictOrNull()
+        if (p["nightEnabled"] != null && nightEnabled == null) {
+            return json("""{"ok":false,"error":"invalid_night_enabled"}""")
+        }
+        val personWakeRaw = p["personWakeEnabled"]
+        val personWake = when (personWakeRaw?.lowercase()) {
+            null -> null
+            "true" -> true
+            "false" -> false
+            else -> return json("""{"ok":false,"error":"invalid_person_wake_enabled"}""")
+        }
+
+        val hasPolicy = dayRaw != null || nightIdleRaw != null || p["nightEnabled"] != null ||
+            nightStart != null || nightEnd != null || personWakeRaw != null
+        if (hasPolicy && !service.updateScreenPolicy(
+                dayIdle, nightIdle, nightEnabled, nightStart, nightEnd, personWake
+            )
+        ) {
+            return json("""{"ok":false,"error":"service_unavailable"}""")
+        }
+        return screenPolicyJson(service, ScreenController.isScreenOn())
+    }
+
+    private fun screenPolicyJson(service: MonitorService, screenOn: Boolean?): Response {
+        val policy = service.screenPolicy()
+        return json(
+            JSONObject()
+                .put("ok", true)
+                .put("screenOn", screenOn ?: JSONObject.NULL)
+                .put("dayIdleMinutes", policy.dayIdleMinutes)
+                .put("nightIdleMinutes", policy.nightIdleMinutes)
+                .put("idleMinutes", policy.dayIdleMinutes)
+                .put("nightEnabled", policy.nightEnabled)
+                .put("nightStart", policy.nightStart)
+                .put("nightEnd", policy.nightEnd)
+                .put("nightActive", policy.isNight(ScreenPolicy.now()))
+                .put("personWakeEnabled", policy.personWakeEnabled)
+                .put("personWakeActive", service.isPersonWakeActive())
+                .toString()
+        )
+    }
+
+    /** 移动侦测：开关、灵敏度和监测区域；无参数时查询。 */
+    private fun apiMotion(p: Map<String, String>): Response {
         val service = MonitorService.instance
             ?: return json("""{"ok":false,"error":"service_unavailable"}""")
         try {
-            p["mode"]?.lowercase()?.let { mode ->
-                val closed = when (mode) {
-                    GuardianOperatingMode.NORMAL.apiValue -> false
-                    GuardianOperatingMode.AUDIO_ONLY.apiValue -> true
-                    else -> return json("""{"ok":false,"error":"invalid_guardian_mode"}""")
-                }
-                if (!service.setLensCoverClosed(closed)) {
-                    return json("""{"ok":false,"error":"service_unavailable"}""")
-                }
-            }
-            p["on"]?.let { service.setBabyMode(it.toBoolean()) }
-            p["sensitivity"]?.toIntOrNull()?.let { service.setBabySensitivity(it) }
-            p["pose"]?.let { service.setPoseAnalysisEnabled(it.toBoolean()) }
-            p["poseNotify"]?.let { service.setPoseNotificationsEnabled(it.toBoolean()) }
-            p["poseDebug"]?.let { service.setPoseDebugOverlayEnabled(it.toBoolean()) }
-            p["poseSideRisk"]?.let { service.setPoseSideRiskEnabled(it.toBoolean()) }
-            p["faceVisibility"]?.let { service.setFaceVisibilityEnabled(it.toBoolean()) }
+            p["on"]?.let { service.setMotionDetectionEnabled(it.toBoolean()) }
+            p["sensitivity"]?.toIntOrNull()?.let { service.setMotionSensitivity(it) }
             p["roi"]?.let { raw ->
                 val v = raw.split(",").map { it.trim().toFloatOrNull() }
                 if (v.size == 4 && v.all { it != null && it in 0f..1f } &&
@@ -596,116 +671,116 @@ class WebServer(
         return json(
             JSONObject()
                 .put("ok", true)
-                .put("babyMonitorEnabled", state.babyMonitorEnabled)
-                .put("lensCoverClosed", state.lensCoverClosed)
-                .put("guardianMode", service.guardianOperatingMode().apiValue)
-                .put("babySensitivity", state.babySensitivity)
-                .put("poseAnalysisEnabled", state.poseAnalysisEnabled)
-                .put("poseNotificationsEnabled", state.poseNotificationsEnabled)
-                .put("poseDebugOverlayEnabled", state.poseDebugOverlayEnabled)
-                .put("poseSideRiskEnabled", state.poseSideRiskEnabled)
-                .put("faceVisibilityEnabled", state.faceVisibilityEnabled)
+                .put("motionDetectionEnabled", state.motionDetectionEnabled)
+                .put("motionSensitivity", state.motionSensitivity)
                 .put("motionRoi", roi)
-                .put("babyMotionActive", service.isBabyMotionActive())
+                .put("motionActive", service.isMotionActive())
                 .toString()
         )
     }
 
-    private fun apiPoseFeedback(p: Map<String, String>): Response {
+    /**
+     * 视觉检测：查询类别清单、启用状态与最近检出；带 classes 参数时保存启用类别。
+     * GET /api/vision
+     * GET /api/vision?classes=0,2,15,16
+     */
+    /** SMB 远程存储配置：GET 查询；带 host/enabled 参数保存；test=1 测试连接。 */
+    private fun apiStorage(p: Map<String, String>): Response {
         val service = MonitorService.instance
             ?: return json("""{"ok":false,"error":"service_unavailable"}""")
-        val value = p["value"] ?: return json("""{"ok":false,"error":"feedback_value_required"}""")
-        if (!service.recordPoseFeedback(value)) {
-            return json("""{"ok":false,"error":"pose_or_feedback_unavailable"}""")
+        if (p.containsKey("enabled")) {
+            service.updateSmbConfig(
+                enabled = p["enabled"]?.toBoolean() ?: false,
+                host = p["host"]?.trim(),
+                port = p["port"]?.toIntOrNull(),
+                share = p["share"]?.trim(),
+                user = p["user"]?.trim(),
+                password = p["password"],
+                dir = p["dir"]?.trim()
+            )
         }
+        p["retentionDays"]?.toIntOrNull()?.let { service.setClipRetentionDays(it) }
+        val tested = if (p["test"] == "1" || p["test"] == "true") {
+            service.testSmbConnection(
+                host = p["host"],
+                port = p["port"]?.toIntOrNull(),
+                share = p["share"],
+                user = p["user"],
+                password = p["password"],
+                dir = p["dir"]
+            )
+        } else null
+        val cfg = service.smbConfigSnapshot()
+        val info = service.clipStorageInfo()
         return json(
             JSONObject()
                 .put("ok", true)
-                .put("diagnostics", poseDiagnosticsJson(service.poseDiagnosticsSummary()))
-                .toString()
-        )
-    }
-
-    private fun apiPoseSelfTest(): Response {
-        val service = MonitorService.instance
-            ?: return json("""{"ok":false,"error":"service_unavailable"}""")
-        val snapshot = service.runPoseSelfTest()
-            ?: return json("""{"ok":false,"error":"pose_model_or_frame_unavailable"}""")
-        return json(
-            JSONObject()
-                .put("ok", true)
-                .put("analyzedAt", snapshot.analyzedAt)
-                .put("sourceCapturedAt", snapshot.sourceCapturedAt)
-                .put("inferenceMs", snapshot.poseInferenceMs)
-                .put("personCount", snapshot.personCount)
-                .put("adultLikePersonCount", snapshot.adultLikePersonCount)
-                .put("rawPosture", snapshot.rawPosture.apiValue)
-                .put("keypointValidity", snapshot.keypointValidity)
-                .put("faceStatus", snapshot.faceStatus.apiValue)
-                .put("faceInferenceMs", snapshot.faceInferenceMs)
-                .toString()
-        )
-    }
-
-    private fun apiCalibration(p: Map<String, String>): Response {
-        val service = MonitorService.instance
-            ?: return json("""{"ok":false,"error":"service_unavailable"}""")
-        val action = p["action"]?.lowercase()
-        val accepted = when (action) {
-            null, "status" -> true
-            "ambient" -> service.startAmbientCalibration()
-            "adult" -> service.startAdultCalibration()
-            "cancel" -> {
-                service.cancelSceneCalibration()
-                true
-            }
-            "reset" -> {
-                service.resetSceneCalibration()
-                true
-            }
-            else -> return json("""{"ok":false,"error":"invalid_action"}""")
-        }
-        return json(
-            calibrationJson(service)
-                .put("ok", accepted)
+                .put("smbConfigured", service.smbConfigured())
+                .put("smb", JSONObject(cfg))
+                .put("clipCount", info.clipCount)
+                .put("clipBytes", info.totalBytes)
+                .put("retentionDays", service.clipRetentionDays())
+                .put("maxClipCount", info.maxClipCount)
+                .put("maxBytes", info.maxBytes)
                 .apply {
-                    if (!accepted) put("error", "guardian_or_detector_unavailable")
+                    tested?.let {
+                        put("testOk", it.ok)
+                        put("testMessage", it.message)
+                    }
                 }
                 .toString()
         )
     }
 
-    private fun calibrationJson(service: MonitorService): JSONObject {
-        val cry = service.cryCalibrationStatus()
-        val adult = service.adultCalibrationStatus()
-        return JSONObject()
-            .put(
-                "ambient",
+    private fun apiVision(p: Map<String, String>): Response {        val service = MonitorService.instance
+            ?: return json("""{"ok":false,"error":"service_unavailable"}""")
+        p["classes"]?.let { raw ->
+            val ids = raw.split(",")
+                .mapNotNull { it.trim().toIntOrNull() }
+                .filter { it in 0 until NpuDetector.COCO_LABELS.size }
+                .toSet()
+            service.setNpuClasses(ids)
+        }
+        val enabled = service.npuEnabledClasses()
+        val classesJson = JSONArray()
+        for ((id, label) in NpuDetector.COCO_LABELS.withIndex()) {
+            classesJson.put(
                 JSONObject()
-                    .put("state", cry.state)
-                    .put("startedAt", cry.startedAt)
-                    .put("calibratedAt", cry.calibratedAt)
-                    .put("sampleCount", cry.sampleCount)
-                    .put("targetSamples", cry.targetSamples)
-                    .put("noiseRms", cry.noiseRms)
-                    .put("noiseScore", cry.noiseScore)
-                    .put("silenceGate", service.crySilenceRmsGate())
-                    .put("effectiveThreshold", service.cryThreshold())
+                    .put("id", id)
+                    .put("name", label)
+                    .put("enabled", id in enabled)
             )
-            .put(
-                "adult",
+        }
+        val detectionsJson = JSONArray()
+        for (d in service.npuDetections()) {
+            detectionsJson.put(
                 JSONObject()
-                    .put("state", adult.state)
-                    .put("startedAt", adult.startedAt)
-                    .put("calibratedAt", adult.calibratedAt)
-                    .put("sampleCount", adult.sampleCount)
-                    .put("targetSamples", adult.targetSamples)
-                    .put("currentPersonCount", adult.currentPersonCount)
-                    .put("medianHeight", adult.medianHeight)
-                    .put("medianArea", adult.medianArea)
-                    .put("minHeight", adult.minHeight)
-                    .put("minArea", adult.minArea)
+                    .put("label", NpuDetector.labelOf(d.classId))
+                    .put("classId", d.classId)
+                    .put("confidence", d.confidence)
+                    .put(
+                        "box",
+                        JSONArray().put(d.box[0].toDouble()).put(d.box[1].toDouble())
+                            .put(d.box[2].toDouble()).put(d.box[3].toDouble())
+                    )
             )
+        }
+        val lastSeenJson = JSONObject()
+        for ((id, ts) in service.npuLastSeen()) {
+            lastSeenJson.put(NpuDetector.labelOf(id), ts)
+        }
+        return json(
+            JSONObject()
+                .put("ok", true)
+                .put("enabled", JSONArray(enabled.sorted()))
+                .put("classes", classesJson)
+                .put("detections", detectionsJson)
+                .put("lastSeen", lastSeenJson)
+                .put("npuLoaded", service.isNpuModelLoaded())
+                .put("personPresent", service.isPersonPresent())
+                .put("personCount", service.personCount())
+                .toString()
+        )
     }
 
     private fun apiInfo(): Response {
@@ -721,7 +796,7 @@ class WebServer(
                 .put("deviceId", id)
                 .put("apiVersion", 11)
                 .put("appVersion", BuildConfig.VERSION_NAME)
-                .put("authRequired", security.isEnabled)
+                .put("authRequired", true)
                 .toString()
         )
     }
@@ -733,10 +808,10 @@ class WebServer(
         val runtime = service?.runtimeHealth()
         val leds = JSONObject()
         for (name in LedController.allLeds) leds.put(name, LedController.getLed(name))
-        val lastBabyEvent: Any = service?.babyLastEventAt() ?: JSONObject.NULL
-        val babyEvents = JSONArray()
-        for ((ts, kind) in service?.babyRecentEvents() ?: emptyList()) {
-            babyEvents.put(JSONObject().put("t", ts).put("k", kind))
+        val lastEvent: Any = service?.lastEventAt() ?: JSONObject.NULL
+        val recentEvents = JSONArray()
+        for ((ts, kind) in service?.recentEvents() ?: emptyList()) {
+            recentEvents.put(JSONObject().put("t", ts).put("k", kind))
         }
         val motionRoi = JSONArray()
         for (part in state.motionRoi.split(",")) motionRoi.put(part.trim().toDouble())
@@ -744,11 +819,7 @@ class WebServer(
         for (box in service?.personBoxes() ?: emptyList()) {
             personBoxes.put(JSONArray(box.toList()))
         }
-        val poseSnapshot = service?.poseSnapshot() ?: PoseAnalysisSnapshot()
-        val poseKeypoints = JSONArray(poseSnapshot.keypoints.toList())
-        val poseTargetBox = JSONArray(poseSnapshot.targetBox.toList())
-        val poseDiagnostics = service?.poseDiagnosticsSummary()
-        val clipStorage = service?.guardianClipStorageInfo()
+        val clipStorage = service?.clipStorageInfo()
         return json(JSONObject()
             .put("ok", true)
             .put("ip", ip)
@@ -765,21 +836,21 @@ class WebServer(
             .put("watching", service?.isWatching() == true)
             .put("privacy", state.privacyMode)
             .put("captureEnabled", state.captureEnabled)
+            .put("screenOn", ScreenController.isScreenOn())
+            .put("screenDayIdleMinutes", state.screenDayIdleMinutes)
+            .put("screenNightIdleMinutes", state.screenNightIdleMinutes)
+            .put("screenIdleMinutes", state.screenDayIdleMinutes)
+            .put("screenNightEnabled", state.screenNightEnabled)
+            .put("screenNightStart", state.screenNightStart)
+            .put("screenNightEnd", state.screenNightEnd)
+            .put("screenNightActive", service?.isNightScreenActive() == true)
+            .put("screenPersonWakeEnabled", state.screenPersonWakeEnabled)
+            .put("screenPersonWakeActive", service?.isPersonWakeActive() == true)
             .put("videoRuntimeState", runtime?.state ?: "unavailable")
             .put("videoStandby", runtime?.state == "standby")
             .put("videoWarmingUp", runtime?.warmingUp == true)
             .put("activeVideoRequests", runtime?.activeRequests ?: 0)
             .put("externalVideoDemands", runtime?.externalDemands ?: 0)
-            .put("lensCoverClosed", state.lensCoverClosed)
-            .put("guardianMode", service?.guardianOperatingMode()?.apiValue ?: GuardianOperatingMode.OFF.apiValue)
-            .put(
-                "guardianVisualEnabled",
-                service?.guardianOperatingMode()?.let(GuardianModePolicy::visualEnabled) == true
-            )
-            .put(
-                "guardianAudioEnabled",
-                service?.guardianOperatingMode()?.let(GuardianModePolicy::audioEnabled) == true
-            )
             .put("positionSteps", state.positionSteps())
             .put("positionDegrees", state.positionDegrees())
             .put("presets", JSONArray(state.presetNames()))
@@ -787,174 +858,51 @@ class WebServer(
             .put("ircut", state.ircutEnabled)
             .put("fillLight", state.fillLightLevel)
             .put("leds", leds)
-            .put("babyMonitorEnabled", state.babyMonitorEnabled)
-            .put("babyMotionActive", service?.isBabyMotionActive() == true)
-            .put("babyCryActive", service?.isBabyCryActive() == true)
-            .put("cryModelLoaded", service?.isCryModelLoaded() == true)
-            .put("cryAudioRms", service?.cryAudioRms() ?: 0f)
-            .put("cryScore", service?.cryScore() ?: 0f)
-            .put("cryThreshold", service?.cryThreshold() ?: 0f)
-            .put("crySilenceRmsGate", service?.crySilenceRmsGate() ?: 0f)
-            .put("cryTopClassIndex", service?.cryTopClassIndex() ?: -1)
-            .put("cryTopClassScore", service?.cryTopClassScore() ?: 0f)
-            .put("cryAnalyzedAt", service?.cryAnalyzedAt() ?: 0L)
+            .put("motionDetectionEnabled", state.motionDetectionEnabled)
+            .put("motionSensitivity", state.motionSensitivity)
+            .put("motionActive", service?.isMotionActive() == true)
+            .put("motionRoi", motionRoi)
             .put("npuModelLoaded", service?.isNpuModelLoaded() == true)
             .put("npuAnalyzedAt", service?.npuAnalyzedAt() ?: 0L)
             .put("npuSourceCapturedAt", service?.npuSourceCapturedAt() ?: 0L)
             .put("npuInferenceMs", service?.npuInferenceMs() ?: 0L)
-            .put("npuAlertRefreshStatus", service?.npuAlertRefreshStatus() ?: "unavailable")
-            .put("npuAlertRefreshAt", service?.npuAlertRefreshAt() ?: 0L)
-            .put("npuAlertRefreshDiagnostics", service?.npuAlertRefreshDiagnostics() ?: JSONObject())
-            .put("poseAnalysisEnabled", state.poseAnalysisEnabled)
-            .put("poseNotificationsEnabled", state.poseNotificationsEnabled)
-            .put("poseDebugOverlayEnabled", state.poseDebugOverlayEnabled)
-            .put("poseSideRiskEnabled", state.poseSideRiskEnabled)
-            .put("faceVisibilityEnabled", state.faceVisibilityEnabled)
-            .put("poseModelAvailable", service?.isPoseModelAvailable() == true)
-            .put("poseModelLoaded", service?.isPoseModelLoaded() == true)
-            .put("faceModelAvailable", service?.isFaceModelAvailable() == true)
-            .put("faceModelLoaded", service?.isFaceModelLoaded() == true)
-            .put("poseAnalyzedAt", poseSnapshot.analyzedAt)
-            .put("poseSourceCapturedAt", poseSnapshot.sourceCapturedAt)
-            .put("poseInferenceMs", poseSnapshot.poseInferenceMs)
-            .put("poseRawState", poseSnapshot.rawPosture.apiValue)
-            .put("poseState", poseSnapshot.stablePosture.apiValue)
-            .put("poseKeypointValidity", poseSnapshot.keypointValidity)
-            .put("poseFaceKeypointValidity", poseSnapshot.faceKeypointValidity)
-            .put("posePersonCount", poseSnapshot.personCount)
-            .put("poseAdultLikePersonCount", poseSnapshot.adultLikePersonCount)
-            .put("poseTargetBox", poseTargetBox)
-            .put("poseKeypoints", poseKeypoints)
-            .put("faceVisibilityStatus", poseSnapshot.faceStatus.apiValue)
-            .put("faceVisibilityScore", poseSnapshot.faceScore)
-            .put("faceVisibilityInferenceMs", poseSnapshot.faceInferenceMs)
-            .put(
-                "poseRiskCandidate",
-                PostureClassificationPolicy.isRisk(
-                    poseSnapshot.stablePosture,
-                    state.poseSideRiskEnabled
-                )
-            )
-            .put("poseDiagnostics", poseDiagnosticsJson(poseDiagnostics))
             .put("personPresent", service?.isPersonPresent() == true)
             .put("personConfidence", service?.personConfidence() ?: 0f)
             .put("personBox", JSONArray(service?.personBox()?.toList() ?: emptyList<Float>()))
             .put("personBoxes", personBoxes)
             .put("personCount", service?.personCount() ?: 0)
-            .put("adultLikePersonCount", service?.adultLikePersonCount() ?: 0)
-            .put("caregiverEvidenceNow", service?.caregiverEvidenceNow() == true)
-            .put("supervisionState", service?.supervisionState() ?: "unknown")
-            .put("notificationsArmed", service?.notificationsArmed() != false)
-            .put("lastSuppressedAlertAt", service?.lastSuppressedAlertAt() ?: 0L)
-            .put("babySensitivity", state.babySensitivity)
-            .put("babyLastEventAt", lastBabyEvent)
-            .put("babyRecentEvents", babyEvents)
-            .put("motionRoi", motionRoi)
             .put("barkConfigured", service?.isBarkConfigured() == true)
-            .put("guardianEventCount", service?.guardianEvents(200)?.size ?: 0)
-            .put("guardianClipCount", clipStorage?.clipCount ?: 0)
-            .put("guardianClipBytes", clipStorage?.totalBytes ?: 0L)
-            .apply { service?.let { put("sceneCalibration", calibrationJson(it)) } }
+            .put("eventCount", service?.events(200)?.size ?: 0)
+            .put("clipCount", clipStorage?.clipCount ?: 0)
+            .put("clipBytes", clipStorage?.totalBytes ?: 0L)
+            .put("freeStorageBytes", context.filesDir.usableSpace)
+            .put("lastEventAt", lastEvent)
+            .put("recentEvents", recentEvents)
             .toString()
         )
     }
-
-    private fun poseDiagnosticsJson(summary: PoseDiagnosticsSummary?): JSONObject {
-        if (summary == null) return JSONObject()
-        return JSONObject()
-            .put("windowHours", 24)
-            .put("observationTargetMinutes", 1_440)
-            .put("sampleCount", summary.sampleCount)
-            .put("sampledMinuteCount", summary.sampledMinuteCount)
-            .put("firstSampleAt", summary.firstSampleAt)
-            .put("lastSampleAt", summary.lastSampleAt)
-            .put("validPosePercent", summary.validPosePercent)
-            .put("averageKeypointValidity", summary.averageKeypointValidity)
-            .put("averageInferenceMs", summary.averageInferenceMs)
-            .put("maximumInferenceMs", summary.maximumInferenceMs)
-            .put("unknownCount", summary.unknownCount)
-            .put("supineCount", summary.supineCount)
-            .put("sideCount", summary.sideCount)
-            .put("proneCount", summary.proneCount)
-            .put("faceRunCount", summary.faceRunCount)
-            .put("averageFaceInferenceMs", summary.averageFaceInferenceMs)
-            .put("correctFeedbackCount", summary.correctFeedbackCount)
-            .put("incorrectFeedbackCount", summary.incorrectFeedbackCount)
-            .put("lastFeedbackAt", summary.lastFeedbackAt)
-    }
-
-    private fun apiHealth(): Response {
-        val summary = MonitorService.instance?.healthSummary()
-            ?: return json("""{"ok":false,"error":"health_not_ready"}""")
-        val coverageMinutes = if (summary.sampleCount <= 0) 0L else {
-            ((summary.lastSampleAt - summary.firstSampleAt).coerceAtLeast(0L) / 60_000L) + 1L
-        }
-        return json(
-            JSONObject()
-                .put("ok", true)
-                .put("windowHours", 24)
-                .put("sampleIntervalSeconds", 60)
-                .put("sampleCount", summary.sampleCount)
-                .put("coverageMinutes", coverageMinutes)
-                .put("firstSampleAt", summary.firstSampleAt)
-                .put("lastSampleAt", summary.lastSampleAt)
-                .putNullableMetric("cameraAvailabilityPercent", summary.cameraAvailabilityPercent)
-                .putNullableMetric("streamAvailabilityPercent", summary.streamAvailabilityPercent)
-                .put("cameraFreezeEpisodes", summary.cameraFreezeEpisodes)
-                .putNullableMetric("averageEncodedFps", summary.averageEncodedFps)
-                .putNullableMetric("minimumEncodedFps", summary.minimumEncodedFps)
-                .putNullableMetric("npuAvailabilityPercent", summary.npuAvailabilityPercent)
-                .putNullableMetric("averageNpuInferenceMs", summary.averageNpuInferenceMs)
-                .put("maximumNpuInferenceMs", summary.maximumNpuInferenceMs)
-                .putNullableMetric("audioAvailabilityPercent", summary.audioAvailabilityPercent)
-                .put("serviceStartCount", summary.serviceStartCount)
-                .put("additionalRestartCount", summary.additionalRestartCount)
-                .put("freeStorageBytes", summary.freeStorageBytes)
-                .put("minimumFreeStorageBytes", summary.minimumFreeStorageBytes)
-                .put("freeStorageDeltaBytes", summary.freeStorageDeltaBytes)
-                .put("clipStorageBytes", summary.clipStorageBytes)
-                .put("clipStorageDeltaBytes", summary.clipStorageDeltaBytes)
-                .put("currentIssues", JSONArray(summary.currentIssues))
-                .put("thermalStatus", summary.thermalStatus)
-                .put("thermalNote", "当前设备 Thermal HAL 不可用，健康判断不依赖温度数据")
-                .toString()
-        )
-    }
-
-    private fun JSONObject.putNullableMetric(key: String, value: Float): JSONObject =
-        put(key, if (value < 0f) JSONObject.NULL else value.toDouble())
 
     /** 可解释事件时间线，以及端侧短片的逐条删除和一键清理入口。 */
     private fun apiEvents(p: Map<String, String>): Response {
         val service = MonitorService.instance
             ?: return json("""{"ok":false,"error":"service_unavailable"}""")
         p["deleteClip"]?.let { eventId ->
-            if (!service.deleteGuardianClip(eventId)) {
+            if (!service.deleteEventClip(eventId)) {
                 return json("""{"ok":false,"error":"event_or_clip_not_found"}""")
             }
         }
-        p["feedback"]?.let { eventId ->
-            val value = p["value"] ?: return json("""{"ok":false,"error":"feedback_value_required"}""")
-            if (!service.setGuardianEventFeedback(eventId, value)) {
-                return json("""{"ok":false,"error":"event_or_feedback_invalid"}""")
-            }
-        }
         val cleanup = if (p["clearClips"]?.toBoolean() == true) {
-            service.clearGuardianHistoryClips()
+            service.clearHistoryClips()
         } else {
             null
         }
-        if (p["testClip"]?.toBoolean() == true && !service.createGuardianTestClip()) {
-            val error = when (service.guardianOperatingMode()) {
-                GuardianOperatingMode.AUDIO_ONLY -> "lens_cover_closed"
-                GuardianOperatingMode.PRIVACY_PAUSED -> "privacy_mode"
-                else -> "clip_recorder_unavailable"
-            }
+        if (p["testClip"]?.toBoolean() == true && !service.createTestClip()) {
+            val error = if (service.isPrivacyModeOn()) "privacy_mode" else "clip_recorder_unavailable"
             return json(JSONObject().put("ok", false).put("error", error).toString())
         }
         val limit = (p["limit"]?.toIntOrNull() ?: 40).coerceIn(1, 100)
         val items = JSONArray()
-        for (event in service.guardianEvents(limit)) {
+        for (event in service.events(limit)) {
             val observations = JSONArray()
             for (observation in event.observations) {
                 observations.put(
@@ -965,13 +913,6 @@ class WebServer(
                         .put("decision", observation.decision)
                         .put("reason", observation.reason)
                         .put("personCount", observation.personCount)
-                        .put("adultLikePersonCount", observation.adultLikePersonCount)
-                        .put("supervisionState", observation.supervisionState)
-                        .put("cryScore", observation.cryScore ?: JSONObject.NULL)
-                        .put("visionRefreshStatus", observation.visionRefreshStatus)
-                        .put("visionAnalyzedAt", observation.visionAnalyzedAt)
-                        .put("visionSourceCapturedAt", observation.visionSourceCapturedAt)
-                        .put("visionInferenceMs", observation.visionInferenceMs)
                 )
             }
             items.put(
@@ -985,22 +926,16 @@ class WebServer(
                     .put("decision", event.decision)
                     .put("reason", event.reason)
                     .put("personCount", event.personCount)
-                    .put("adultLikePersonCount", event.adultLikePersonCount)
-                    .put("supervisionState", event.supervisionState)
-                    .put("cryScore", event.cryScore ?: JSONObject.NULL)
                     .put("motionCount", event.motionCount)
-                    .put("cryCount", event.cryCount)
                     .put("notificationSent", event.notificationSent)
                     .put("observations", observations)
-                    .put("feedback", event.feedback ?: JSONObject.NULL)
-                    .put("feedbackAt", event.feedbackAt)
                     .put("clipStatus", event.clipStatus)
                     .put("clipDurationMs", event.clipDurationMs)
                     .put("clipSizeBytes", event.clipSizeBytes)
                     .put("clipError", event.clipError ?: JSONObject.NULL)
             )
         }
-        val storage = service.guardianClipStorageInfo()
+        val storage = service.clipStorageInfo()
         return json(
             JSONObject()
                 .put("ok", true)
@@ -1039,9 +974,9 @@ class WebServer(
         if (eventId.isNullOrBlank()) {
             return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "缺少事件 ID")
         }
-        val file = MonitorService.instance?.guardianClipFile(eventId)
+        val stored = MonitorService.instance?.eventClipFor(eventId)
             ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "短片不存在")
-        val total = file.length()
+        val total = stored.size
         if (total <= 0L) {
             return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "短片为空")
         }
@@ -1070,34 +1005,12 @@ class WebServer(
         }
 
         val length = end - start + 1L
-        val source = FileInputStream(file)
-        var skipped = 0L
-        while (skipped < start) {
-            val amount = source.skip(start - skipped)
-            if (amount <= 0L) break
-            skipped += amount
-        }
-        val limited = object : InputStream() {
-            private var remaining = length
-
-            override fun read(): Int {
-                if (remaining <= 0L) return -1
-                val value = source.read()
-                if (value >= 0) remaining--
-                return value
-            }
-
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                if (remaining <= 0L) return -1
-                val count = source.read(buffer, offset, minOf(length.toLong(), remaining).toInt())
-                if (count > 0) remaining -= count.toLong()
-                return count
-            }
-
-            override fun close() = source.close()
-        }
+        val source = MonitorService.instance?.openEventClipRange(eventId, start, length)
+            ?: return newFixedLengthResponse(
+                Response.Status.SERVICE_UNAVAILABLE, MIME_PLAINTEXT, "短片暂不可读"
+            )
         val status = if (partial) Response.Status.PARTIAL_CONTENT else Response.Status.OK
-        return newFixedLengthResponse(status, "video/mp4", limited, length).apply {
+        return newFixedLengthResponse(status, "video/mp4", source, length).apply {
             addHeader("Accept-Ranges", "bytes")
             addHeader("Content-Disposition", "inline; filename=guardian-event.mp4")
             addHeader("Cache-Control", "no-store")
@@ -1149,6 +1062,112 @@ class WebServer(
     /** 硬件动作会整幅改变画面，通知动作检测丢弃参考帧。 */
     private fun invalidateMotionReference() {
         MonitorService.instance?.invalidateMotionReference()
+    }
+
+    /** 登录：POST JSON {username, password}，校验后签发 API token 与视频 token。公开端点。 */
+    private fun apiLogin(session: IHTTPSession): Response {
+        val body = readJsonBody(session)
+        val username = body.optString("username")
+        val password = body.optString("password")
+        if (username.isBlank() || password.isBlank() ||
+            !security.credentials.verify(username, password)) {
+            return newFixedLengthResponse(
+                Response.Status.UNAUTHORIZED, "application/json",
+                """{"ok":false,"error":"invalid_credentials"}"""
+            ).apply { addHeader("Cache-Control", "no-store") }
+        }
+        return authResponse()
+    }
+
+    /** 修改密码：需已认证。POST JSON {username, currentPassword, newUsername, newPassword}。 */
+    private fun apiPassword(session: IHTTPSession): Response {
+        val body = readJsonBody(session)
+        val curUser = body.optString("username")
+        val curPw = body.optString("currentPassword")
+        val newUser = body.optString("newUsername")
+        val newPw = body.optString("newPassword")
+        security.credentials.changePassword(curUser, curPw, newUser, newPw)
+            ?: return json("""{"ok":false,"error":"invalid_credentials"}""")
+        return authResponse()
+    }
+
+    /**
+     * MediaMTX HTTP 鉴权回调：POST JSON body（user/password/ip/action/path/protocol）。
+     * 响应 20x 允许，否则拒绝。仅本机可访问。
+     * 接受真实用户名密码或已签发的视频 token（作为 password 字段）。
+     */
+    private fun apiMediaAuth(session: IHTTPSession): Response {
+        if (session.method != Method.POST) {
+            return newFixedLengthResponse(
+                Response.Status.METHOD_NOT_ALLOWED, MIME_PLAINTEXT, "仅支持 POST"
+            ).apply { addHeader("Allow", "POST") }
+        }
+        val body = readJsonBody(session)
+        val user = body.optString("user")
+        val pw = body.optString("password")
+        val allowed = security.credentials.verify(user, pw) ||
+            security.tokens.validateVideoToken(pw)
+        val status = if (allowed) Response.Status.OK else Response.Status.UNAUTHORIZED
+        return newFixedLengthResponse(
+            status, "application/json",
+            if (allowed) """{"ok":true}""" else """{"ok":false}"""
+        ).apply { addHeader("Cache-Control", "no-store") }
+    }
+
+    /** 登录/改密成功后的统一响应：返回新签发的 API token 与视频 token，并下发视频 cookie。 */
+    private fun authResponse(): Response {
+        val token = security.tokens.issueApiToken()
+        val videoToken = security.tokens.issueVideoToken()
+        val resp = json(JSONObject()
+            .put("ok", true)
+            .put("token", token)
+            .put("videoToken", videoToken)
+            .put("username", security.credentials.get().username)
+            .toString())
+        // HttpOnly cookie 供 /media/cam/* 代理读取并注入 MediaMTX 鉴权头；
+        // 浏览器 iframe 的 m3u8/分片子请求会自动带上，无需 JS 传参。
+        resp.addHeader(
+            "Set-Cookie",
+            "e11_vt=$videoToken; Path=/media; HttpOnly; SameSite=Lax"
+        )
+        return resp
+    }
+
+    /** 从 cookie 读取并校验视频 token；无效返回 null。 */
+    private fun videoTokenFromCookie(session: IHTTPSession): String? {
+        val cookie = session.headers["cookie"].orEmpty()
+        val vt = cookie.split(";").map { it.trim() }
+            .firstOrNull { it.startsWith("e11_vt=") }
+            ?.substringAfter("e11_vt=")
+        if (vt.isNullOrBlank() || !security.tokens.validateVideoToken(vt)) return null
+        return vt
+    }
+
+    /**
+     * 读取 POST 的 JSON body（登录、改密、MediaMTX 鉴权回调）。
+     * NanoHTTPD 已把 POST body 通过 decodeParms 放进 parms；JSON 无 &/=，整体成为一个 key。
+     */
+    /**
+     * 读取 POST 的 JSON body（登录、改密、MediaMTX 鉴权回调）。
+     * NanoHTTPD 的 parseBody 把 JSON body 放到 files["postData"]。
+     */
+    private fun readJsonBody(session: IHTTPSession): JSONObject {
+        val files = HashMap<String, String>()
+        try {
+            session.parseBody(files)
+        } catch (e: Exception) {
+            Log.w(TAG, "parseBody 失败", e)
+        }
+        val postData = files["postData"]
+        if (!postData.isNullOrBlank() && postData.startsWith("{")) {
+            return try {
+                JSONObject(postData)
+            } catch (e: Exception) {
+                Log.w(TAG, "解析 JSON body 失败", e)
+                JSONObject()
+            }
+        }
+        return JSONObject()
     }
 
     private fun json(s: String): Response =

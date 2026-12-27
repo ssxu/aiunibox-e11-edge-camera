@@ -42,6 +42,13 @@ DESCRIPTIONS = (
         "mdi:axis-z-rotate-clockwise",
         EntityCategory.CONFIG,
     ),
+    E11ButtonDescription(
+        "clear_clips",
+        "清理历史短片",
+        "clear_clips",
+        "mdi:filmstrip-box-multiple",
+        EntityCategory.CONFIG,
+    ),
 )
 
 
@@ -85,4 +92,6 @@ class E11Button(E11Entity, ButtonEntity):
             await self.runtime.client.async_preset("save", "home")
         elif action == "soft_zero":
             await self.runtime.client.async_soft_zero()
+        elif action == "clear_clips":
+            await self.runtime.client.async_clear_clips()
         await self._async_refresh()

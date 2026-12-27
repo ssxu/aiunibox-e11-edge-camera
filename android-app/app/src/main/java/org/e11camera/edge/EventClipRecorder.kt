@@ -16,11 +16,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 端侧事件短片录制器。
  *
  * 它订阅现有 MediaCodec H.264 输出，不再启动一套摄像头或编码器。内存中常驻最近
- * 10 秒编码帧；动作/哭声/可选姿态事件发生后继续收集 20 秒并封装为 MP4。短片包含已经烧进
+ * 10 秒编码帧；动作事件发生后继续收集 20 秒并封装为 MP4。短片包含已经烧进
  * 画面的东八区时间戳，当前版本为纯视频，不额外占用麦克风。
  */
 class EventClipRecorder(
-    private val store: GuardianEventStore
+    private val store: EventStore
 ) {
     companion object {
         private const val TAG = "EventClipRecorder"
@@ -204,16 +204,18 @@ class EventClipRecorder(
                 muxer.stop()
                 muxer.release()
                 muxer = null
-                if (!temp.renameTo(target)) {
-                    temp.copyTo(target, overwrite = true)
-                    temp.delete()
-                }
-                if (!target.isFile || target.length() <= 0L) {
+                if (!temp.isFile || temp.length() <= 0L) {
                     throw IllegalStateException("短片文件为空")
                 }
                 val durationMs = ((lastPts - firstPts) / 1000L).coerceAtLeast(0L)
-                store.markClipReady(clip.eventId, target, durationMs)
-                Log.i(TAG, "事件短片已保存 id=${clip.eventId} duration=${durationMs}ms bytes=${target.length()}")
+                val stored = store.saveClip(clip.eventId, temp, durationMs)
+                    ?: throw IllegalStateException("短片保存失败")
+                store.markClipReady(clip.eventId, stored)
+                Log.i(
+                    TAG,
+                    "事件短片已保存 id=${clip.eventId} storage=${stored.storage} " +
+                        "duration=${durationMs}ms bytes=${stored.size}"
+                )
             } catch (e: Exception) {
                 Log.w(TAG, "保存事件短片失败 id=${clip.eventId}: ${e.message}", e)
                 try { muxer?.stop() } catch (_: Exception) {}

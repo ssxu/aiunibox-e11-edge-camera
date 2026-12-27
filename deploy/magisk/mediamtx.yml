@@ -6,6 +6,11 @@ metrics: no
 pprof: no
 playback: no
 
+# 视频鉴权：回调应用 /api/media-auth（POST JSON），与 8080 管理页面共用同一套用户名密码。
+# 应用改密后即时生效，无需重启 MediaMTX。
+authMethod: http
+authHTTPAddress: http://127.0.0.1:8080/api/media-auth
+
 rtsp: yes
 protocols: [tcp]
 encryption: "no"

@@ -19,26 +19,26 @@ class DeviceStateStore(context: Context) {
         private const val KEY_SCENE = "scene_mode"
         private const val KEY_IRCUT = "ircut"
         private const val KEY_FILL_LIGHT = "fill_light"
-        private const val KEY_BABY_MODE = "baby_monitor_enabled"
-        private const val KEY_LENS_COVER_CLOSED = "lens_cover_closed"
-        private const val KEY_BABY_SENSITIVITY = "baby_sensitivity"
+        private const val KEY_MOTION_DETECTION = "motion_detection_enabled"
+        private const val KEY_MOTION_SENSITIVITY = "motion_sensitivity"
         private const val KEY_MOTION_ROI = "motion_roi"
-        private const val LEGACY_KEY_BABY_ROI = "baby_roi"
+        private const val KEY_VISION_CLASSES = "vision_classes"
+        private const val KEY_SMB_ENABLED = "smb_enabled"
+        private const val KEY_SMB_HOST = "smb_host"
+        private const val KEY_SMB_PORT = "smb_port"
+        private const val KEY_SMB_SHARE = "smb_share"
+        private const val KEY_SMB_USER = "smb_user"
+        private const val KEY_SMB_PASSWORD = "smb_password"
+        private const val KEY_SMB_DIR = "smb_dir"
+        private const val KEY_CLIP_RETENTION_DAYS = "clip_retention_days"
         private const val KEY_BARK_KEY = "bark_key"
         private const val KEY_BARK_TARGETS = "bark_targets"
-        private const val KEY_CRY_NOISE_RMS = "cry_noise_rms"
-        private const val KEY_CRY_NOISE_SCORE = "cry_noise_score"
-        private const val KEY_CRY_CALIBRATED_AT = "cry_calibrated_at"
-        private const val KEY_ADULT_MIN_HEIGHT = "adult_min_height"
-        private const val KEY_ADULT_MIN_AREA = "adult_min_area"
-        private const val KEY_ADULT_MEDIAN_HEIGHT = "adult_median_height"
-        private const val KEY_ADULT_MEDIAN_AREA = "adult_median_area"
-        private const val KEY_ADULT_CALIBRATED_AT = "adult_calibrated_at"
-        private const val KEY_POSE_ANALYSIS = "pose_analysis_enabled"
-        private const val KEY_POSE_NOTIFICATIONS = "pose_notifications_enabled"
-        private const val KEY_POSE_DEBUG_OVERLAY = "pose_debug_overlay_enabled"
-        private const val KEY_POSE_SIDE_RISK = "pose_side_risk_enabled"
-        private const val KEY_FACE_VISIBILITY = "face_visibility_enabled"
+        private const val KEY_SCREEN_IDLE_MINUTES = "screen_idle_minutes"
+        private const val KEY_SCREEN_NIGHT_IDLE_MINUTES = "screen_night_idle_minutes"
+        private const val KEY_SCREEN_NIGHT_ENABLED = "screen_night_enabled"
+        private const val KEY_SCREEN_NIGHT_START = "screen_night_start"
+        private const val KEY_SCREEN_NIGHT_END = "screen_night_end"
+        private const val KEY_SCREEN_PERSON_WAKE = "screen_person_wake_enabled"
     }
 
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -130,45 +130,117 @@ class DeviceStateStore(context: Context) {
             prefs.edit().putInt(KEY_FILL_LIGHT, value.coerceIn(0, 255)).apply()
         }
 
-    /** 宝宝守护总开关（动作检测 + LED 抑制）。
+    /** 移动侦测总开关（动作检测 + NPU 人体上下文 + 事件短片）。
      *  用同步 commit：守护脚本 force-stop 重启 App 时，apply 的异步落盘可能丢失。 */
-    var babyMonitorEnabled: Boolean
-        get() = prefs.getBoolean(KEY_BABY_MODE, false)
+    var motionDetectionEnabled: Boolean
+        get() = prefs.getBoolean(KEY_MOTION_DETECTION, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_BABY_MODE, value).commit()
+            prefs.edit().putBoolean(KEY_MOTION_DETECTION, value).commit()
         }
 
-    /**
-     * 实体镜头罩的人工声明状态。它不会关闭摄像头硬件；守护据此停用视觉分析和短片，
-     * 只保留音频检测。使用同步 commit，确保异常重启后仍按实际镜头状态恢复。
-     */
-    var lensCoverClosed: Boolean
-        get() = prefs.getBoolean(KEY_LENS_COVER_CLOSED, false)
+    /** 移动侦测灵敏度：0=低 1=中 2=高 */
+    var motionSensitivity: Int
+        get() = prefs.getInt(KEY_MOTION_SENSITIVITY, 1)
         set(value) {
-            prefs.edit().putBoolean(KEY_LENS_COVER_CLOSED, value).commit()
-        }
-
-    /** 宝宝守护灵敏度：0=低 1=中 2=高 */
-    var babySensitivity: Int
-        get() = prefs.getInt(KEY_BABY_SENSITIVITY, 1)
-        set(value) {
-            prefs.edit().putInt(KEY_BABY_SENSITIVITY, value.coerceIn(0, 2)).commit()
+            prefs.edit().putInt(KEY_MOTION_SENSITIVITY, value.coerceIn(0, 2)).commit()
         }
 
     /** 动作检测重点区域："x,y,w,h" 归一化坐标（0-1），默认全画面。 */
     var motionRoi: String
-        get() {
-            prefs.getString(KEY_MOTION_ROI, null)?.let { return it }
-            val legacy = prefs.getString(LEGACY_KEY_BABY_ROI, null) ?: "0,0,1,1"
-            prefs.edit()
-                .putString(KEY_MOTION_ROI, legacy)
-                .remove(LEGACY_KEY_BABY_ROI)
-                .commit()
-            return legacy
-        }
+        get() = prefs.getString(KEY_MOTION_ROI, "0,0,1,1") ?: "0,0,1,1"
         set(value) {
             prefs.edit().putString(KEY_MOTION_ROI, value).commit()
         }
+
+    /** 视觉检测启用的 COCO 类别 id 集合，逗号分隔存储；默认只 person(0)。 */
+    var visionClasses: Set<Int>
+        get() = prefs.getString(KEY_VISION_CLASSES, "0")
+            ?.split(",")
+            ?.mapNotNull { it.trim().toIntOrNull() }
+            ?.filter { it in 0 until NpuDetector.COCO_LABELS.size }
+            ?.toSet()
+            ?.ifEmpty { setOf(0) }
+            ?: setOf(0)
+        set(value) {
+            val normalized = value.filter { it in 0 until NpuDetector.COCO_LABELS.size }
+            val effective = normalized.ifEmpty { setOf(0) }
+            prefs.edit().putString(KEY_VISION_CLASSES, effective.sorted().joinToString(",")).commit()
+        }
+
+    var smbEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SMB_ENABLED, false)
+        set(value) { prefs.edit().putBoolean(KEY_SMB_ENABLED, value).commit() }
+
+    var smbHost: String
+        get() = prefs.getString(KEY_SMB_HOST, "") ?: ""
+        set(value) { prefs.edit().putString(KEY_SMB_HOST, value.trim()).commit() }
+
+    var smbPort: Int
+        get() = prefs.getInt(KEY_SMB_PORT, 445)
+        set(value) { prefs.edit().putInt(KEY_SMB_PORT, value.coerceIn(1, 65535)).commit() }
+
+    var smbShare: String
+        get() = prefs.getString(KEY_SMB_SHARE, "") ?: ""
+        set(value) { prefs.edit().putString(KEY_SMB_SHARE, value.trim()).commit() }
+
+    var smbUser: String
+        get() = prefs.getString(KEY_SMB_USER, "") ?: ""
+        set(value) { prefs.edit().putString(KEY_SMB_USER, value.trim()).commit() }
+
+    var smbPassword: String
+        get() = prefs.getString(KEY_SMB_PASSWORD, "") ?: ""
+        set(value) { prefs.edit().putString(KEY_SMB_PASSWORD, value).commit() }
+
+    var smbDir: String
+        get() = prefs.getString(KEY_SMB_DIR, "e11-events") ?: "e11-events"
+        set(value) { prefs.edit().putString(KEY_SMB_DIR, value.trim()).commit() }
+
+    /** SMB 配置是否完整可尝试连接。 */
+    fun smbConfigured(): Boolean =
+        smbEnabled && smbHost.isNotBlank() && smbShare.isNotBlank()
+
+    /** 短片保留天数；0 表示只按数量与容量上限淘汰。 */
+    var clipRetentionDays: Int
+        get() = prefs.getInt(KEY_CLIP_RETENTION_DAYS, 0).coerceIn(0, 3650)
+        set(value) { prefs.edit().putInt(KEY_CLIP_RETENTION_DAYS, value.coerceIn(0, 3650)).commit() }
+
+    /** 白天无活动自动熄屏等待分钟数；0 表示关闭，默认 1 分钟。 */
+    var screenDayIdleMinutes: Int
+        get() = prefs.getInt(KEY_SCREEN_IDLE_MINUTES, 1).coerceIn(0, 1440)
+        set(value) { prefs.edit().putInt(KEY_SCREEN_IDLE_MINUTES, value.coerceIn(0, 1440)).commit() }
+
+    /** 夜晚无活动自动熄屏等待分钟数；0 表示整夜熄灭，默认 1 分钟。 */
+    var screenNightIdleMinutes: Int
+        get() = prefs.getInt(KEY_SCREEN_NIGHT_IDLE_MINUTES, 1).coerceIn(0, 1440)
+        set(value) { prefs.edit().putInt(KEY_SCREEN_NIGHT_IDLE_MINUTES, value.coerceIn(0, 1440)).commit() }
+
+    /** 夜晚固定熄屏开关；时间段默认 22:00-06:00，跨午夜。 */
+    var screenNightEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SCREEN_NIGHT_ENABLED, false)
+        set(value) { prefs.edit().putBoolean(KEY_SCREEN_NIGHT_ENABLED, value).commit() }
+
+    var screenNightStart: String
+        get() = prefs.getString(KEY_SCREEN_NIGHT_START, "22:00") ?: "22:00"
+        set(value) {
+            val normalized = value.trim()
+            if (ScreenPolicy.isValidTime(normalized)) {
+                prefs.edit().putString(KEY_SCREEN_NIGHT_START, normalized).commit()
+            }
+        }
+
+    var screenNightEnd: String
+        get() = prefs.getString(KEY_SCREEN_NIGHT_END, "06:00") ?: "06:00"
+        set(value) {
+            val normalized = value.trim()
+            if (ScreenPolicy.isValidTime(normalized)) {
+                prefs.edit().putString(KEY_SCREEN_NIGHT_END, normalized).commit()
+            }
+        }
+
+    /** 白天 NPU 检出人时点亮屏幕并保持；夜间不触发。 */
+    var screenPersonWakeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SCREEN_PERSON_WAKE, true)
+        set(value) { prefs.edit().putBoolean(KEY_SCREEN_PERSON_WAKE, value).commit() }
 
     /** Bark 直推 Key（旧单设备字段，仅用于向 barkTargets 迁移） */
     var barkKey: String
@@ -199,75 +271,4 @@ class DeviceStateStore(context: Context) {
         set(value) {
             prefs.edit().putString(KEY_BARK_TARGETS, value).commit()
         }
-
-    /** 场景校准只保存统计量，不保存录音或画面。 */
-    var cryNoiseRms: Float
-        get() = prefs.getFloat(KEY_CRY_NOISE_RMS, 0f)
-        set(value) { prefs.edit().putFloat(KEY_CRY_NOISE_RMS, value.coerceIn(0f, 1f)).commit() }
-
-    var cryNoiseScore: Float
-        get() = prefs.getFloat(KEY_CRY_NOISE_SCORE, 0f)
-        set(value) { prefs.edit().putFloat(KEY_CRY_NOISE_SCORE, value.coerceIn(0f, 1f)).commit() }
-
-    var cryCalibratedAt: Long
-        get() = prefs.getLong(KEY_CRY_CALIBRATED_AT, 0L)
-        set(value) { prefs.edit().putLong(KEY_CRY_CALIBRATED_AT, value.coerceAtLeast(0L)).commit() }
-
-    var adultLikeMinHeight: Float
-        get() = prefs.getFloat(KEY_ADULT_MIN_HEIGHT, 0.48f)
-        set(value) { prefs.edit().putFloat(KEY_ADULT_MIN_HEIGHT, value.coerceIn(0.20f, 0.80f)).commit() }
-
-    var adultLikeMinArea: Float
-        get() = prefs.getFloat(KEY_ADULT_MIN_AREA, 0.14f)
-        set(value) { prefs.edit().putFloat(KEY_ADULT_MIN_AREA, value.coerceIn(0.03f, 0.40f)).commit() }
-
-    var adultMedianHeight: Float
-        get() = prefs.getFloat(KEY_ADULT_MEDIAN_HEIGHT, 0f)
-        set(value) { prefs.edit().putFloat(KEY_ADULT_MEDIAN_HEIGHT, value.coerceIn(0f, 1f)).commit() }
-
-    var adultMedianArea: Float
-        get() = prefs.getFloat(KEY_ADULT_MEDIAN_AREA, 0f)
-        set(value) { prefs.edit().putFloat(KEY_ADULT_MEDIAN_AREA, value.coerceIn(0f, 1f)).commit() }
-
-    var adultCalibratedAt: Long
-        get() = prefs.getLong(KEY_ADULT_CALIBRATED_AT, 0L)
-        set(value) { prefs.edit().putLong(KEY_ADULT_CALIBRATED_AT, value.coerceAtLeast(0L)).commit() }
-
-    /** 睡姿分析总开关。关闭时释放 Pose 与按需面部模型，不占用 NPU。 */
-    var poseAnalysisEnabled: Boolean
-        get() = prefs.getBoolean(KEY_POSE_ANALYSIS, false)
-        set(value) { prefs.edit().putBoolean(KEY_POSE_ANALYSIS, value).commit() }
-
-    /** 实验性姿态通知独立开关；默认关闭，影子模式仍会保留 24 小时统计。 */
-    var poseNotificationsEnabled: Boolean
-        get() = prefs.getBoolean(KEY_POSE_NOTIFICATIONS, false)
-        set(value) { prefs.edit().putBoolean(KEY_POSE_NOTIFICATIONS, value).commit() }
-
-    /** 只在浏览器叠加调试骨架，不写入直播编码或事件短片。 */
-    var poseDebugOverlayEnabled: Boolean
-        get() = prefs.getBoolean(KEY_POSE_DEBUG_OVERLAY, false)
-        set(value) { prefs.edit().putBoolean(KEY_POSE_DEBUG_OVERLAY, value).commit() }
-
-    /** 默认只把疑似俯卧作为风险；可选将侧卧也作为风险候选。 */
-    var poseSideRiskEnabled: Boolean
-        get() = prefs.getBoolean(KEY_POSE_SIDE_RISK, false)
-        set(value) { prefs.edit().putBoolean(KEY_POSE_SIDE_RISK, value).commit() }
-
-    /** 风险候选出现时，是否按需分析头部裁剪区域的面部可见性。 */
-    var faceVisibilityEnabled: Boolean
-        get() = prefs.getBoolean(KEY_FACE_VISIBILITY, false)
-        set(value) { prefs.edit().putBoolean(KEY_FACE_VISIBILITY, value).commit() }
-
-    fun resetSceneCalibration() {
-        prefs.edit()
-            .remove(KEY_CRY_NOISE_RMS)
-            .remove(KEY_CRY_NOISE_SCORE)
-            .remove(KEY_CRY_CALIBRATED_AT)
-            .remove(KEY_ADULT_MIN_HEIGHT)
-            .remove(KEY_ADULT_MIN_AREA)
-            .remove(KEY_ADULT_MEDIAN_HEIGHT)
-            .remove(KEY_ADULT_MEDIAN_AREA)
-            .remove(KEY_ADULT_CALIBRATED_AT)
-            .commit()
-    }
 }

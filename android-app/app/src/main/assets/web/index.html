@@ -6,34 +6,85 @@
 <link rel="icon" href="data:,">
 <title>AIUniBOX-E11 Edge Camera</title>
 <style>
+  :root {
+    --bg: #0a0a0a;
+    --surface: #111111;
+    --surface-2: #171717;
+    --border: #1f1f1f;
+    --border-strong: #2c2c2c;
+    --text: #ededed;
+    --text-2: #a3a3a3;
+    --text-3: #6e6e6e;
+    --accent: #4f7cff;
+    --accent-soft: rgba(79, 124, 255, .12);
+    --ok: #4ade80;
+    --warn: #f5c451;
+    --danger: #f87171;
+    --radius: 8px;
+    --radius-sm: 6px;
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-    background: #0f1419; color: #e6e6e6;
-    min-height: 100vh; padding: 12px; -webkit-user-select: none;
+    background: var(--bg); color: var(--text);
+    min-height: 100vh; padding: 14px; -webkit-user-select: none;
+    -webkit-font-smoothing: antialiased;
   }
-  .wrap { max-width: 760px; margin: 0 auto; }
+  .wrap { max-width: 720px; margin: 0 auto; }
+
+  /* 登录页：未登录时全屏覆盖，登录后隐藏 */
+  #loginOverlay {
+    position: fixed; inset: 0; z-index: 9999;
+    background: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+    padding: 20px;
+  }
+  .login-card {
+    width: 100%; max-width: 340px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 28px 24px;
+  }
+  .login-title { font-size: 17px; font-weight: 600; color: var(--text); text-align: center; margin-bottom: 6px; letter-spacing: -0.01em; }
+  .login-sub { font-size: 13px; color: var(--text-3); text-align: center; margin-bottom: 22px; }
+  .login-card input {
+    width: 100%; padding: 11px 12px; margin-bottom: 10px;
+    background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    color: var(--text); font-size: 14px;
+  }
+  .login-card input:focus { outline: none; border-color: var(--accent); }
+  .login-card input:-webkit-autofill,
+  .login-card input:-webkit-autofill:hover,
+  .login-card input:-webkit-autofill:focus {
+    -webkit-text-fill-color: var(--text);
+    -webkit-box-shadow: 0 0 0 1000px var(--bg) inset;
+    caret-color: var(--text);
+  }
+  .login-card button {
+    width: 100%; padding: 11px; background: var(--accent); color: #fff;
+    border: none; border-radius: var(--radius-sm); font-size: 14px; font-weight: 600;
+    cursor: pointer; margin-top: 4px;
+  }
+  .login-card button:active { opacity: .85; }
+  .login-error { color: var(--danger); font-size: 12px; text-align: center; margin-top: 10px; min-height: 16px; }
   .page-toolbar {
     display: flex; align-items: center; justify-content: space-between;
-    gap: 10px; margin-bottom: 10px;
+    gap: 10px; margin-bottom: 12px;
   }
-  .page-title { font-size: 15px; font-weight: 650; color: #dbeafe; }
+  .page-title { font-size: 15px; font-weight: 600; color: var(--text); letter-spacing: -0.01em; }
 
   /* 视频 */
-  .video-stage {
-    position: relative; width: 100%; aspect-ratio: 16/9;
-  }
+  .video-stage { position: relative; width: 100%; aspect-ratio: 16/9; }
   .video-box {
     position: absolute; inset: 0; width: 100%; background: #000;
-    border-radius: 12px; overflow: hidden; aspect-ratio: 16/9;
-    transform: translateZ(0);
+    border-radius: var(--radius); overflow: hidden; aspect-ratio: 16/9;
+    transform: translateZ(0); border: 1px solid var(--border);
   }
   .video-box.is-floating {
     position: fixed; top: max(10px, env(safe-area-inset-top));
     right: max(10px, env(safe-area-inset-right)); bottom: auto; left: auto;
     width: min(340px, 42vw); z-index: 80;
-    border: 1px solid rgba(147,197,253,.45); border-radius: 10px;
-    box-shadow: 0 14px 42px rgba(0,0,0,.58), 0 0 0 1px rgba(15,23,42,.5);
+    border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    box-shadow: 0 12px 32px rgba(0,0,0,.5);
   }
   .video-box canvas { width: 100%; height: 100%; display: block; }
   .video-box iframe, .video-box .stream-fallback {
@@ -41,104 +92,83 @@
   }
   .video-box .stream-fallback { object-fit: contain; background: #000; }
   .video-box [hidden] { display: none !important; }
-  #poseOverlay {
-    position: absolute; inset: 0; z-index: 2; pointer-events: none;
-    width: 100%; height: 100%; display: block;
-  }
   .badge {
-    color: #4ade80;
-    font-size: 12px; padding: 3px 8px; border-radius: 4px;
-    font-family: monospace;
+    color: var(--ok); font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
-  .badge.off { color: #f87171; }
+  .badge.off { color: var(--danger); }
   .fps-badge {
-    color: #93c5fd;
-    font-size: 12px; padding: 3px 8px; border-radius: 4px;
-    font-family: monospace;
+    color: var(--text-2); font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   .stream-mode-badge {
-    color: #c4b5fd;
-    font-size: 11px; padding: 3px 7px; border-radius: 999px;
-    background: rgba(124,58,237,.12); border: 1px solid rgba(167,139,250,.18);
-    white-space: nowrap;
+    color: var(--text-2); font-size: 11px; padding: 2px 7px; border-radius: 4px;
+    background: var(--surface-2); border: 1px solid var(--border); white-space: nowrap;
   }
-  .stream-mode-badge.fallback {
-    color: #fcd34d; background: rgba(146,64,14,.14); border-color: rgba(251,191,36,.24);
-  }
+  .stream-mode-badge.fallback { color: var(--warn); }
   .stream-meta {
-    min-height: 30px; display: flex; align-items: center; gap: 6px;
-    flex-wrap: wrap;
-    padding: 4px 4px 0; color: #6b7280; font-size: 11px;
+    min-height: 28px; display: flex; align-items: center; gap: 8px;
+    flex-wrap: wrap; padding: 6px 2px 0; color: var(--text-3); font-size: 11px;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   .frame-health { margin-left: auto; }
-  .frame-health.stale { color: #f87171; }
+  .frame-health.stale { color: var(--danger); }
   .refresh-page {
-    background: #263248; color: #fff; border: 1px solid #475569;
-    border-radius: 7px; padding: 8px 12px; font-size: 13px;
+    background: var(--surface); color: var(--text-2); border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm); padding: 7px 12px; font-size: 13px;
     font-family: inherit; cursor: pointer; touch-action: manipulation;
   }
-  .refresh-page:active { background: #2563eb; }
+  .refresh-page:active { background: var(--surface-2); color: var(--text); }
 
-  /* 宝宝守护总览：先给结论，再展开设置。NPU 只作为上下文，不做硬门控。 */
-  .guardian-overview {
-    margin-top: 12px; padding: 14px; border-radius: 14px;
-    background: linear-gradient(145deg, #182130 0%, #171c25 100%);
-    border: 1px solid #2a3850;
+  /* 移动侦测总览：先给结论，再展开设置。NPU 只作为上下文，不做身份判断。 */
+  .motion-overview {
+    margin-top: 14px; padding: 14px; border-radius: var(--radius);
+    background: var(--surface); border: 1px solid var(--border);
   }
-  .guardian-head {
+  .motion-head {
     display: flex; align-items: center; justify-content: space-between;
     gap: 10px; margin-bottom: 12px;
   }
-  .guardian-title { font-size: 15px; font-weight: 700; color: #f8fafc; }
-  .guardian-head-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
-  .guardian-chip {
-    padding: 5px 9px; border-radius: 999px; font-size: 11px; font-weight: 650;
-    color: #bfdbfe; background: rgba(59,130,246,.14); border: 1px solid rgba(96,165,250,.25);
+  .motion-title { font-size: 14px; font-weight: 600; color: var(--text); }
+  .motion-head-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
+  .motion-chip {
+    padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 500;
+    color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border);
   }
-  .guardian-chip.alert { color: #fecaca; background: rgba(239,68,68,.14); border-color: rgba(248,113,113,.32); }
-  .guardian-chip.off { color: #9ca3af; background: rgba(107,114,128,.12); border-color: #374151; }
-  .guardian-quick-toggle {
-    padding: 6px 10px; border: 1px solid rgba(74,222,128,.38); border-radius: 8px;
-    color: #dcfce7; background: #166534; font: inherit; font-size: 11px; font-weight: 650;
+  .motion-chip.alert { color: var(--danger); }
+  .motion-chip.off { color: var(--text-3); }
+  .motion-quick-toggle {
+    padding: 5px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    color: var(--text-2); background: var(--surface-2); font: inherit; font-size: 11px; font-weight: 500;
     cursor: pointer; touch-action: manipulation;
   }
-  .guardian-quick-toggle.is-on { color: #fecaca; background: #4c1d1d; border-color: rgba(248,113,113,.34); }
-  .guardian-quick-toggle:disabled, .toggle-btn:disabled { opacity: .5; cursor: default; }
-  .guardian-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; }
+  .motion-quick-toggle.is-on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+  .motion-quick-toggle:disabled, .toggle-btn:disabled { opacity: .5; cursor: default; }
+  .motion-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; }
   .signal-card {
-    min-width: 0; min-height: 108px; padding: 11px; border-radius: 10px;
-    background: rgba(9,14,22,.58); border: 1px solid #293444;
+    min-width: 0; min-height: 100px; padding: 11px; border-radius: var(--radius-sm);
+    background: var(--bg); border: 1px solid var(--border);
   }
-  .signal-card.ok { border-color: rgba(74,222,128,.38); background: rgba(20,83,45,.13); }
-  .signal-card.warn { border-color: rgba(251,191,36,.35); background: rgba(120,53,15,.12); }
-  .signal-card.alert { border-color: rgba(248,113,113,.46); background: rgba(127,29,29,.16); }
-  .signal-card.off { opacity: .7; }
-  .signal-name { display: flex; align-items: center; gap: 7px; color: #9ca3af; font-size: 11px; }
-  .signal-dot { width: 7px; height: 7px; border-radius: 50%; background: #64748b; box-shadow: 0 0 0 3px rgba(100,116,139,.12); }
-  .signal-card.ok .signal-dot { background: #4ade80; box-shadow: 0 0 0 3px rgba(74,222,128,.12); }
-  .signal-card.warn .signal-dot { background: #fbbf24; box-shadow: 0 0 0 3px rgba(251,191,36,.12); }
-  .signal-card.alert .signal-dot { background: #f87171; box-shadow: 0 0 0 3px rgba(248,113,113,.12); }
+  .signal-card.off { opacity: .6; }
+  .signal-name { display: flex; align-items: center; gap: 7px; color: var(--text-3); font-size: 11px; }
+  .signal-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+  .signal-card.ok .signal-dot { background: var(--ok); }
+  .signal-card.warn .signal-dot { background: var(--warn); }
+  .signal-card.alert .signal-dot { background: var(--danger); }
   .signal-value {
-    display: block; margin-top: 10px; color: #e5e7eb; font-size: 13px;
-    font-weight: 650; line-height: 1.35; overflow-wrap: anywhere;
+    display: block; margin-top: 9px; color: var(--text); font-size: 13px;
+    font-weight: 600; line-height: 1.35; overflow-wrap: anywhere;
   }
-  .signal-note { display: block; margin-top: 6px; color: #718096; font-size: 10px; line-height: 1.4; }
-  .pose-feedback-actions { display: flex; gap: 5px; margin-top: 8px; flex-wrap: wrap; }
-  .pose-feedback-actions button {
-    flex: 1; min-width: 50px; padding: 4px 6px; border: 1px solid #334155;
-    border-radius: 6px; color: #94a3b8; background: #182130; font: inherit;
-    font-size: 9px; cursor: pointer;
+  .signal-note { display: block; margin-top: 5px; color: var(--text-3); font-size: 10px; line-height: 1.4; }
+  .motion-note {
+    margin-top: 10px; padding: 9px 10px; border-radius: var(--radius-sm);
+    color: var(--text-2); background: var(--bg); border: 1px solid var(--border);
+    font-size: 11px; line-height: 1.55;
   }
-  .pose-feedback-actions button:disabled { opacity: .45; cursor: default; }
-  .guardian-note {
-    margin-top: 10px; padding: 9px 10px; border-radius: 8px;
-    color: #aab4c3; background: rgba(15,23,42,.7); font-size: 11px; line-height: 1.55;
-  }
-  .guardian-note strong { color: #fbbf24; font-weight: 650; }
+  .motion-note strong { color: var(--warn); font-weight: 600; }
   .inline-action {
-    margin-left: 6px; padding: 3px 8px; border: 1px solid #475569; border-radius: 999px;
-    color: #bfdbfe; background: #263248; font: inherit; cursor: pointer;
+    margin-left: 6px; padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 4px;
+    color: var(--accent); background: transparent; font: inherit; cursor: pointer;
   }
 
   /* 可解释事件时间线 */
@@ -146,134 +176,101 @@
     display: flex; align-items: flex-start; justify-content: space-between;
     gap: 10px; margin-bottom: 12px;
   }
-  .event-head .section-title { margin-bottom: 2px; color: #e5e7eb; }
-  .event-subtitle { color: #718096; font-size: 10px; line-height: 1.5; }
+  .event-head .section-title { margin-bottom: 2px; color: var(--text); }
+  .event-subtitle { color: var(--text-3); font-size: 10px; line-height: 1.5; }
   .event-storage {
-    flex: none; padding: 4px 8px; border-radius: 999px; color: #93c5fd;
-    background: rgba(37,99,235,.11); border: 1px solid rgba(96,165,250,.2);
-    font-size: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    white-space: nowrap;
+    flex: none; font-size: 10px; color: var(--text-3);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap;
   }
   .event-head-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
-  .event-head-actions .toggle-btn { padding: 5px 9px; font-size: 10px; }
-  .event-head-actions .danger { color: #fecaca; background: #4c1d1d; border: 1px solid rgba(248,113,113,.28); }
+  .event-head-actions .toggle-btn { padding: 4px 9px; font-size: 10px; }
+  .event-head-actions .danger { color: var(--danger); border-color: rgba(248,113,113,.3); }
   .event-list {
-    display: grid; gap: 9px; max-height: 560px; overflow-y: auto;
+    display: grid; gap: 8px; max-height: 560px; overflow-y: auto;
     overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
-    touch-action: pan-y; padding-right: 3px; scrollbar-color: #475569 transparent;
+    touch-action: pan-y; padding-right: 3px; scrollbar-color: var(--border-strong) transparent;
   }
   .event-list::-webkit-scrollbar { width: 4px; }
-  .event-list::-webkit-scrollbar-thumb { background: #475569; border-radius: 999px; }
+  .event-list::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 2px; }
   .event-empty {
-    padding: 20px 10px; border: 1px dashed #334155; border-radius: 10px;
-    color: #718096; text-align: center; font-size: 12px;
+    padding: 20px 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm);
+    color: var(--text-3); text-align: center; font-size: 12px;
   }
   .event-card {
-    position: relative; padding: 11px 11px 11px 15px; border-radius: 10px;
-    background: #111822; border: 1px solid #293444;
+    position: relative; padding: 11px 11px 11px 14px; border-radius: var(--radius-sm);
+    background: var(--surface); border: 1px solid var(--border);
   }
   .event-card::before {
     content: ""; position: absolute; left: 0; top: 10px; bottom: 10px;
-    width: 3px; border-radius: 0 4px 4px 0; background: #64748b;
+    width: 2px; border-radius: 0 2px 2px 0; background: var(--text-3);
   }
-  .event-card.suppressed::before { background: #4ade80; }
-  .event-card.notified::before { background: #f87171; }
-  .event-card.armed::before { background: #60a5fa; }
-  .event-card.not_configured::before { background: #fbbf24; }
+  .event-card.suppressed::before { background: var(--ok); }
+  .event-card.notified::before { background: var(--danger); }
+  .event-card.armed::before { background: var(--accent); }
+  .event-card.not_configured::before { background: var(--warn); }
   .event-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-  .event-time { color: #94a3b8; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .event-decision {
-    margin-left: auto; padding: 3px 7px; border-radius: 999px; font-size: 10px;
-    color: #cbd5e1; background: rgba(100,116,139,.14);
-  }
-  .event-card.suppressed .event-decision { color: #bbf7d0; background: rgba(34,197,94,.12); }
-  .event-card.notified .event-decision { color: #fecaca; background: rgba(239,68,68,.13); }
-  .event-card.armed .event-decision { color: #bfdbfe; background: rgba(59,130,246,.13); }
-  .event-card.not_configured .event-decision { color: #fde68a; background: rgba(245,158,11,.12); }
-  .event-title { margin-top: 7px; color: #f1f5f9; font-size: 13px; font-weight: 680; }
-  .event-summary { margin-top: 3px; color: #cbd5e1; font-size: 12px; line-height: 1.45; }
+  .event-time { color: var(--text-3); font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .event-decision { margin-left: auto; font-size: 10px; color: var(--text-3); }
+  .event-card.suppressed .event-decision { color: var(--ok); }
+  .event-card.notified .event-decision { color: var(--danger); }
+  .event-card.armed .event-decision { color: var(--accent); }
+  .event-card.not_configured .event-decision { color: var(--warn); }
+  .event-title { margin-top: 7px; color: var(--text); font-size: 13px; font-weight: 600; }
+  .event-summary { margin-top: 3px; color: var(--text-2); font-size: 12px; line-height: 1.45; }
   .event-reason {
-    margin-top: 7px; padding: 7px 8px; border-radius: 7px;
-    color: #aab4c3; background: rgba(15,23,42,.72); font-size: 11px; line-height: 1.5;
+    margin-top: 7px; padding: 7px 8px; border-radius: var(--radius-sm);
+    color: var(--text-2); background: var(--bg); border: 1px solid var(--border);
+    font-size: 11px; line-height: 1.5;
   }
-  .event-meta { margin-top: 7px; color: #64748b; font-size: 10px; }
+  .event-meta { margin-top: 7px; color: var(--text-3); font-size: 10px; }
   .event-observations {
-    margin-top: 8px; border-top: 1px solid #263244; color: #94a3b8; font-size: 10px;
+    margin-top: 8px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 10px;
   }
-  .event-observations > summary { padding-top: 8px; color: #93c5fd; cursor: pointer; }
+  .event-observations > summary { padding-top: 8px; color: var(--accent); cursor: pointer; }
   .event-observation-list {
     display: grid; gap: 5px; max-height: 180px; overflow-y: auto; margin-top: 7px;
     overscroll-behavior: contain; padding-right: 2px;
   }
   .event-observation {
-    padding: 6px 7px; border-radius: 6px; background: rgba(15,23,42,.72); line-height: 1.45;
+    padding: 6px 7px; border-radius: var(--radius-sm); background: var(--bg); line-height: 1.45;
   }
-  .event-observation strong { color: #cbd5e1; font-weight: 600; }
+  .event-observation strong { color: var(--text-2); font-weight: 600; }
   .event-actions { display: flex; align-items: center; gap: 7px; margin-top: 9px; flex-wrap: wrap; }
-  .event-actions .toggle-btn { padding: 5px 10px; font-size: 11px; }
+  .event-actions .toggle-btn { padding: 4px 10px; font-size: 11px; }
   .feedback-actions { display: flex; align-items: center; gap: 5px; margin-top: 9px; flex-wrap: wrap; }
-  .feedback-label { color: #64748b; font-size: 10px; margin-right: 2px; }
+  .feedback-label { color: var(--text-3); font-size: 10px; margin-right: 2px; }
   .feedback-actions .toggle-btn { padding: 4px 8px; font-size: 10px; }
-  .feedback-actions .toggle-btn.selected { color: #dbeafe; background: #1d4ed8; }
-  .clip-state { color: #718096; font-size: 10px; }
-  .event-video { width: 100%; margin-top: 9px; border-radius: 8px; background: #000; }
-
-  /* 场景校准向导 */
-  .calibration-box {
-    margin: 10px 0; padding: 11px; border: 1px solid #334155; border-radius: 10px;
-    background: rgba(15,23,42,.52);
-  }
-  .calibration-title { color: #e2e8f0; font-size: 12px; font-weight: 650; }
-  .calibration-note { margin-top: 3px; color: #718096; font-size: 10px; line-height: 1.5; }
-  .calibration-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 9px; }
-  .calibration-step { padding: 9px; border-radius: 8px; background: #111822; border: 1px solid #293444; }
-  .calibration-step strong { display: block; color: #cbd5e1; font-size: 11px; }
-  .calibration-status { min-height: 30px; margin: 5px 0 7px; color: #94a3b8; font-size: 10px; line-height: 1.5; }
-  .calibration-progress { height: 4px; margin-bottom: 7px; overflow: hidden; border-radius: 999px; background: #263244; }
-  .calibration-progress i { display: block; width: 0; height: 100%; background: #60a5fa; transition: width .25s; }
-  .calibration-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-
-  /* 24 小时健康诊断 */
-  .health-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-  .health-chip {
-    flex: none; padding: 4px 8px; border-radius: 999px; color: #bbf7d0;
-    background: rgba(34,197,94,.11); border: 1px solid rgba(74,222,128,.2); font-size: 10px;
-  }
-  .health-chip.warn { color: #fde68a; background: rgba(245,158,11,.11); border-color: rgba(251,191,36,.22); }
-  .health-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
-  .health-card { padding: 9px; border-radius: 8px; background: #111822; border: 1px solid #293444; }
-  .health-card span { display: block; color: #718096; font-size: 10px; }
-  .health-card strong { display: block; margin-top: 5px; color: #e2e8f0; font-size: 12px; line-height: 1.4; }
-  .health-card small { display: block; margin-top: 4px; color: #64748b; font-size: 9px; line-height: 1.45; }
-  .health-note { margin-top: 8px; color: #64748b; font-size: 9px; line-height: 1.5; }
+  .feedback-actions .toggle-btn.selected { color: #fff; background: var(--accent); border-color: var(--accent); }
+  .clip-state { color: var(--text-3); font-size: 10px; }
+  .event-video { width: 100%; margin-top: 9px; border-radius: var(--radius-sm); background: #000; }
 
   /* 云台 */
   .section {
-    margin-top: 12px; background: #1a1f29; border-radius: 12px; padding: 16px;
+    margin-top: 12px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px;
   }
-  .section-title { font-size: 14px; color: #9ca3af; margin-bottom: 12px; font-weight: 600; }
+  .section-title { font-size: 13px; color: var(--text-2); margin-bottom: 12px; font-weight: 600; letter-spacing: 0.01em; }
 
   .pan-grid {
     display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
     max-width: 440px; margin: 0 auto;
   }
   .pan-btn {
-    background: #2d3548; color: #fff; border: none;
-    height: 60px; border-radius: 10px;
-    font-size: 22px; cursor: pointer; user-select: none;
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border-strong);
+    height: 56px; border-radius: var(--radius-sm);
+    font-size: 20px; cursor: pointer; user-select: none;
     transition: background .1s; display: flex; align-items: center; justify-content: center;
     touch-action: manipulation;
   }
-  .pan-btn:active { background: #3d6dd6; }
-  .pan-hint { color: #8f9bad; font-size: 12px; margin-top: 8px; text-align: center; }
+  .pan-btn:active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .pan-hint { color: var(--text-3); font-size: 12px; margin-top: 8px; text-align: center; }
 
   .pan-section {
-    margin-top: 8px; padding: 11px 12px 10px;
-    background: linear-gradient(145deg, #182130 0%, #171c25 100%);
-    border: 1px solid #2a3850;
+    margin-top: 8px; padding: 12px;
+    background: var(--surface); border: 1px solid var(--border);
   }
-  .pan-section .section-title { margin-bottom: 8px; color: #cbd5e1; font-size: 12px; }
-  .pan-section .pan-btn { height: 48px; border: 1px solid #3b465d; font-size: 16px; }
+  .pan-section .section-title { margin-bottom: 8px; color: var(--text-2); font-size: 12px; }
+  .pan-section .pan-btn { height: 48px; font-size: 16px; }
   .pan-section .params { margin-top: 9px; }
   .pan-section .pan-hint { margin-top: 6px; font-size: 10px; }
 
@@ -281,69 +278,96 @@
     display: flex; gap: 14px; margin-top: 14px; justify-content: center; flex-wrap: wrap;
     font-size: 13px;
   }
-  .params label { display: flex; align-items: center; gap: 6px; color: #9ca3af; }
+  .params label { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
   select {
-    background: #2d3548; color: #fff; border: 1px solid #3a4258;
-    border-radius: 6px; padding: 5px 8px; font-size: 13px;
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm); padding: 5px 8px; font-size: 13px;
   }
 
   /* 控制 */
   .ctrl-row {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 10px 0; border-bottom: 1px solid #2a2f3a; flex-wrap: wrap; gap: 8px;
+    padding: 10px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; gap: 8px;
   }
   .ctrl-row:last-child { border-bottom: none; }
   .ctrl-label { font-size: 14px; }
-  .ctrl-val { font-size: 12px; color: #6b7280; font-family: monospace; }
-  .ctrl-hint { flex-basis: 100%; color: #718096; font-size: 10px; line-height: 1.5; }
+  .ctrl-val { font-size: 12px; color: var(--text-3); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .ctrl-hint { flex-basis: 100%; color: var(--text-3); font-size: 10px; line-height: 1.5; }
   .toggle-group { display: flex; gap: 6px; flex-wrap: wrap; }
   .toggle-btn {
-    background: #2d3548; color: #9ca3af; border: none; border-radius: 6px;
-    padding: 7px 16px; font-size: 13px; cursor: pointer; transition: background .1s;
+    background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    padding: 6px 14px; font-size: 13px; cursor: pointer; transition: all .1s;
   }
-  .toggle-btn:active { background: #2563eb; color: #fff; }
-  .toggle-btn.selected { background: #1d4ed8; color: #dbeafe; }
-  input[type=range] { width: 120px; vertical-align: middle; accent-color: #3d6dd6; }
-  input[type=password] {
-    flex: 1; min-width: 180px; background: #111827; color: #fff;
-    border: 1px solid #3a4258; border-radius: 6px; padding: 8px 10px;
+  .toggle-btn:active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .toggle-btn.selected { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .toggle-btn.danger { color: var(--danger); }
+  .toggle-btn.danger:active, .toggle-btn.danger.selected { background: var(--danger); color: #fff; border-color: var(--danger); }
+  input[type=range] { width: 120px; vertical-align: middle; accent-color: var(--accent); }
+  .wrap input[type=text], .wrap input[type=password], .wrap input[type=time] {
+    background: var(--bg); color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 8px 10px;
+    font-size: 13px;
   }
+  .wrap input[type=time] { color-scheme: dark; }
+  .wrap input[type=password] { flex: 1; min-width: 180px; }
 
   .status {
-    margin-top: 14px; text-align: center; font-size: 11px; color: #4b5563;
-    font-family: monospace;
+    margin-top: 14px; text-align: center; font-size: 11px; color: var(--text-3);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
   /* 监测区域框选 */
   .roi-wrap {
     position: relative; margin-top: 8px; touch-action: none;
-    -webkit-user-select: none; user-select: none; border-radius: 8px; overflow: hidden;
+    -webkit-user-select: none; user-select: none; border-radius: var(--radius-sm); overflow: hidden;
   }
   .roi-wrap img { width: 100%; display: block; pointer-events: none; }
   .roi-box {
-    position: absolute; border: 2px dashed #f87171; background: rgba(248,113,113,0.12);
+    position: absolute; border: 2px dashed var(--accent); background: var(--accent-soft);
     display: none; pointer-events: none;
   }
-  .roi-hint { color: #8f9bad; font-size: 12px; margin-top: 6px; text-align: center; }
+  .roi-hint { color: var(--text-3); font-size: 12px; margin-top: 6px; text-align: center; }
 
   /* 通知设备列表 */
   .bark-row {
     display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-    padding: 8px 0; border-bottom: 1px solid #2a2f3a; font-size: 13px;
+    padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px;
   }
   .bark-row:last-child { border-bottom: none; }
   .bark-name { font-weight: 600; min-width: 52px; }
   .bark-key {
-    color: #6b7280; font-family: monospace; font-size: 11px;
+    color: var(--text-3); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
     max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .bark-row .toggle-btn { padding: 4px 10px; font-size: 12px; }
   input#barkNameInput { max-width: 110px; }
   input#barkKeyInput { max-width: 160px; }
+  /* 视觉检测 */
+  .vision-toolbar { display: flex; gap: 6px; margin-bottom: 10px; }
+  .vision-toolbar input { flex: 1; }
+  .vision-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    gap: 6px; max-height: 260px; overflow-y: auto; padding-right: 3px;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  .vision-grid::-webkit-scrollbar { width: 4px; }
+  .vision-grid::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 2px; }
+  .vision-chip {
+    display: flex; align-items: center; gap: 6px; padding: 7px 9px;
+    border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--bg); color: var(--text-2); font-size: 12px;
+    cursor: pointer; user-select: none; touch-action: manipulation;
+  }
+  .vision-chip.on { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+  .vision-chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); flex: none; }
+  .vision-chip.on .dot { background: var(--accent); }
+  .vision-chip .zh { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
   .toast {
     position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
-    background: rgba(0,0,0,0.85); color: #fff; padding: 8px 18px;
-    border-radius: 20px; font-size: 13px; opacity: 0;
+    background: var(--surface-2); color: var(--text); padding: 8px 18px;
+    border-radius: var(--radius-sm); font-size: 13px; opacity: 0;
+    border: 1px solid var(--border-strong);
     transition: opacity .3s; pointer-events: none; z-index: 999;
   }
   .toast.show { opacity: 1; }
@@ -351,16 +375,14 @@
     .video-box.is-floating {
       top: max(8px, env(safe-area-inset-top));
       right: max(8px, env(safe-area-inset-right));
-      width: min(220px, 56vw); border-radius: 8px;
+      width: min(220px, 56vw); border-radius: var(--radius-sm);
     }
-    .guardian-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .signal-card { min-height: 104px; }
+    .motion-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .signal-card { min-height: 96px; }
     .event-head { align-items: flex-start; }
     .event-head-actions { flex-direction: column; align-items: flex-end; }
     .event-storage { text-align: right; }
     .event-list { max-height: 52vh; }
-    .calibration-steps { grid-template-columns: 1fr; }
-    .health-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 420px) {
     .frame-health { width: 100%; margin-left: 0; text-align: right; }
@@ -368,7 +390,17 @@
 </style>
 </head>
 <body>
-<div class="wrap">
+<div id="loginOverlay" style="display:none">
+  <div class="login-card">
+    <div class="login-title">AIUniBOX-E11 Edge Camera</div>
+    <div class="login-sub">请输入用户名密码登录</div>
+    <input type="text" id="loginUsername" placeholder="用户名" autocomplete="username">
+    <input type="password" id="loginPassword" placeholder="密码" autocomplete="current-password">
+    <button id="loginBtn" type="button">登录</button>
+    <div id="loginError" class="login-error"></div>
+  </div>
+</div>
+<div class="wrap" id="appWrap" style="display:none">
   <div class="page-toolbar">
     <div class="page-title">AIUniBOX-E11 看护画面</div>
     <button class="refresh-page" id="captureToggle" type="button" disabled>读取采集状态…</button>
@@ -378,7 +410,6 @@
     <div class="video-box" id="videoBox">
       <iframe id="streamFrame" src="" title="实时看护画面" scrolling="no" allow="autoplay; picture-in-picture"></iframe>
       <img class="stream-fallback" id="streamFallback" alt="实时画面低帧率兜底" hidden>
-      <canvas id="poseOverlay" aria-hidden="true"></canvas>
     </div>
   </div>
   <div class="stream-meta">
@@ -421,47 +452,28 @@
     <div class="pan-hint">轻触点动，按住连续调整；方向按画面移动结果标注</div>
   </div>
 
-  <div class="guardian-overview" id="guardianOverview">
-    <div class="guardian-head">
-      <div class="guardian-title">宝宝守护</div>
-      <div class="guardian-head-actions">
-        <span class="guardian-chip off" id="guardianChip">读取状态…</span>
-        <button class="guardian-quick-toggle" id="guardianQuickToggle" data-next-on="true" type="button">开启守护</button>
+  <div class="motion-overview" id="motionOverview">
+    <div class="motion-head">
+      <div class="motion-title">移动侦测</div>
+      <div class="motion-head-actions">
+        <span class="motion-chip off" id="motionChip">读取状态…</span>
+        <button class="motion-quick-toggle" id="motionQuickToggle" data-next-on="true" type="button">开启侦测</button>
       </div>
     </div>
-    <div class="guardian-grid">
+    <div class="motion-grid">
       <div class="signal-card off" id="npuSignalCard">
         <span class="signal-name"><i class="signal-dot"></i>人体感知 · NPU</span>
         <strong class="signal-value" id="npuPersonVal">读取中…</strong>
-        <small class="signal-note" id="npuSignalNote">只识别通用人体，不区分宝宝与成人</small>
-      </div>
-      <div class="signal-card off" id="poseSignalCard">
-        <span class="signal-name"><i class="signal-dot"></i>睡姿影子 · Pose</span>
-        <strong class="signal-value" id="poseStateVal">未启用</strong>
-        <small class="signal-note" id="poseSignalNote">默认只记录，不发送通知</small>
-        <div class="pose-feedback-actions">
-          <button id="poseFeedbackCorrect" type="button" disabled>判断正确</button>
-          <button id="poseFeedbackIncorrect" type="button" disabled>判断错误</button>
-        </div>
+        <small class="signal-note" id="npuSignalNote">只识别通用人体，不区分身份</small>
       </div>
       <div class="signal-card off" id="motionSignalCard">
         <span class="signal-name"><i class="signal-dot"></i>画面动作</span>
         <strong class="signal-value" id="motionSignalVal">读取中…</strong>
-        <small class="signal-note" id="motionSignalNote">短时强动作与约 5 秒累计变化双通道</small>
-      </div>
-      <div class="signal-card off" id="crySignalCard">
-        <span class="signal-name"><i class="signal-dot"></i>哭声识别</span>
-        <strong class="signal-value" id="crySignalVal">读取中…</strong>
-        <small class="signal-note" id="crySignalNote">等待音频诊断数据</small>
-      </div>
-      <div class="signal-card off" id="guardianSignalCard">
-        <span class="signal-name"><i class="signal-dot"></i>陪护状态</span>
-        <strong class="signal-value" id="babyMotionVal">读取中…</strong>
-        <small class="signal-note" id="guardianSignalNote">人体漏检时按安全侧继续守护</small>
+        <small class="signal-note">短时强动作与约 5 秒累计变化双通道</small>
       </div>
     </div>
-    <div class="guardian-note">
-      <strong>判断方式：</strong><span id="guardianRoiHint">正在读取监测区域…</span>
+    <div class="motion-note">
+      <strong>侦测方式：</strong><span id="motionRoiHint">正在读取监测区域…</span>
       <button class="inline-action" id="jumpToRoi" type="button">设置动作区域</button>
     </div>
   </div>
@@ -470,7 +482,7 @@
     <div class="event-head">
       <div>
         <div class="section-title">事件解释时间线</div>
-        <div class="event-subtitle">最新事件在上，可在框内上下滑动；反馈只作端侧复盘，不会自动改阈值</div>
+        <div class="event-subtitle">最新事件在上，可在框内上下滑动；动作事件会保存端侧短片</div>
       </div>
       <div class="event-head-actions">
         <button class="toggle-btn" id="testClipBtn" type="button">测试短片</button>
@@ -479,33 +491,27 @@
       </div>
     </div>
     <div class="event-list" id="eventList">
-      <div class="event-empty">暂无守护事件</div>
+      <div class="event-empty">暂无事件</div>
     </div>
   </div>
 
-  <div class="section" id="healthCenter">
-    <div class="health-head">
-      <div>
-        <div class="section-title" style="margin-bottom:2px">24 小时健康诊断</div>
-        <div class="event-subtitle" id="healthCoverage">正在建立本机健康基线…</div>
-      </div>
-      <span class="health-chip" id="healthChip">采集中</span>
-    </div>
-    <div class="health-grid">
-      <div class="health-card"><span>摄像头与编码</span><strong id="healthCamera">采集中</strong><small id="healthCameraNote">等待首个分钟样本</small></div>
-      <div class="health-card"><span>NPU 分析</span><strong id="healthNpu">采集中</strong><small id="healthNpuNote">守护关闭时不计入故障率</small></div>
-      <div class="health-card"><span>音频分析</span><strong id="healthAudio">采集中</strong><small id="healthAudioNote">守护关闭时不计入故障率</small></div>
-      <div class="health-card"><span>运行与存储</span><strong id="healthRuntime">采集中</strong><small id="healthRuntimeNote">等待存储样本</small></div>
-    </div>
-    <div class="health-note" id="healthThermalNote">Thermal HAL 在当前设备不可用，诊断以画面、帧率、NPU、音频和存储实际更新为准。</div>
+  <div class="section" id="defaultPwWarning" style="display:none">
+    <div class="section-title">安全提醒</div>
+    <div class="ctrl-row">当前仍为默认用户名密码 admin/admin，请尽快在下方「修改密码」中更改。</div>
   </div>
 
-  <div class="section" id="authSection" style="display:none">
-    <div class="section-title">局域网 API 鉴权</div>
+  <div class="section" id="passwordSection">
+    <div class="section-title">修改密码</div>
     <div class="ctrl-row">
-      <input type="password" id="apiToken" placeholder="请输入部署时生成的 API Token">
-      <button class="toggle-btn" id="saveToken">连接</button>
+      <input type="text" id="curUsername" placeholder="当前用户名">
+      <input type="password" id="curPassword" placeholder="当前密码">
     </div>
+    <div class="ctrl-row">
+      <input type="text" id="newUsername" placeholder="新用户名">
+      <input type="password" id="newPassword" placeholder="新密码">
+      <button class="toggle-btn" id="changePasswordBtn">修改密码</button>
+    </div>
+    <div class="ctrl-row" style="font-size:12px;color:#888">修改后视频流地址与管理页面密码同步更新，所有已登录设备需重新登录。</div>
   </div>
 
   <!-- 灯光 -->
@@ -549,84 +555,92 @@
     <div class="ctrl-row">
       <span class="ctrl-label">全部关灯</span>
       <div class="toggle-group">
-        <button class="toggle-btn" id="allOff" style="background:#7f1d1d;color:#fff">全灭</button>
+        <button class="toggle-btn danger" id="allOff">全灭</button>
       </div>
     </div>
   </div>
 
-  <!-- 宝宝守护设置 -->
-  <div class="section" id="babySettings">
-    <div class="section-title">宝宝守护设置</div>
+  <!-- 屏幕节能 -->
+  <div class="section" id="screenSection">
+    <div class="section-title">屏幕节能</div>
 
     <div class="ctrl-row">
-      <span class="ctrl-label">守护开关 <span class="ctrl-val" id="babyModeVal">关</span></span>
+      <span class="ctrl-label">当前屏幕 <span class="ctrl-val" id="screenStateVal">读取中…</span></span>
+      <span class="ctrl-hint" id="screenNightStateVal">夜晚时段未启用</span>
+    </div>
+
+    <div class="ctrl-row">
+      <span class="ctrl-label">白天熄屏等待 <span class="ctrl-val" id="dayIdleVal">1 分钟</span></span>
       <div class="toggle-group">
-        <button class="toggle-btn" id="babyOn">开启</button>
-        <button class="toggle-btn" id="babyOff" style="background:#7f1d1d;color:#fff">关闭</button>
+        <input type="text" id="dayIdleMinutes" placeholder="分钟，0=关闭" inputmode="numeric" style="width:120px">
+        <span class="ctrl-val">分钟</span>
       </div>
     </div>
 
     <div class="ctrl-row">
-      <span class="ctrl-label">实体镜头罩 <span class="ctrl-val" id="lensCoverVal">读取中…</span></span>
+      <span class="ctrl-label">夜晚熄屏等待 <span class="ctrl-val" id="nightIdleVal">1 分钟</span></span>
       <div class="toggle-group">
-        <button class="toggle-btn" id="lensOpen" type="button">镜头开放</button>
-        <button class="toggle-btn" id="lensCovered" type="button">镜头罩关闭</button>
-      </div>
-      <div class="ctrl-hint">请让这里与实体镜头罩保持一致。关闭后不做 NPU、动作和画面短片，只保留麦克风哭声守护；软件隐私模式仍会同时停止画面和声音。</div>
-    </div>
-
-    <div class="ctrl-row">
-      <span class="ctrl-label">灵敏度 <span class="ctrl-val" id="babySensVal">中</span></span>
-      <div class="toggle-group">
-        <button class="toggle-btn" data-baby-sens="0">低</button>
-        <button class="toggle-btn" data-baby-sens="1">中</button>
-        <button class="toggle-btn" data-baby-sens="2">高</button>
+        <input type="text" id="nightIdleMinutes" placeholder="分钟，0=整夜熄灭" inputmode="numeric" style="width:120px">
+        <span class="ctrl-val" id="nightIdleHint">0 = 整夜熄灭</span>
       </div>
     </div>
 
     <div class="ctrl-row">
-      <span class="ctrl-label">睡姿影子分析 <span class="ctrl-val" id="poseModeVal">关闭</span></span>
+      <span class="ctrl-label">夜晚熄屏 <span class="ctrl-val" id="nightScreenVal">关闭</span></span>
       <div class="toggle-group">
-        <button class="toggle-btn" id="poseOn" type="button">开启</button>
-        <button class="toggle-btn" id="poseOff" type="button">关闭</button>
+        <button class="toggle-btn" id="nightScreenToggle" type="button">启用</button>
       </div>
-      <div class="ctrl-hint">宝宝守护且镜头开放时每 2 秒分析一帧；关闭后释放 Pose 和面部模型。24 小时统计只保存数量、有效率和耗时。</div>
+    </div>
+
+    <div id="nightScreenRange" style="display:none">
+      <div class="ctrl-row">
+        <span class="ctrl-label">开始时间</span>
+        <div class="toggle-group">
+          <input type="time" id="nightScreenStart" value="22:00">
+        </div>
+      </div>
+      <div class="ctrl-row">
+        <span class="ctrl-label">结束时间</span>
+        <div class="toggle-group">
+          <input type="time" id="nightScreenEnd" value="06:00">
+        </div>
+      </div>
     </div>
 
     <div class="ctrl-row">
-      <span class="ctrl-label">调试骨架 <span class="ctrl-val" id="poseDebugVal">隐藏</span></span>
+      <span class="ctrl-label">白天人感亮屏 <span class="ctrl-val" id="personWakeVal">开启</span></span>
       <div class="toggle-group">
-        <button class="toggle-btn" id="poseDebugOn" type="button">显示</button>
-        <button class="toggle-btn" id="poseDebugOff" type="button">隐藏</button>
+        <button class="toggle-btn" id="personWakeToggle" type="button">已开启</button>
       </div>
-      <div class="ctrl-hint">只覆盖在当前浏览器页面上；不会烧进直播、快照或事件短片，画中画也不会携带骨架。</div>
     </div>
 
     <div class="ctrl-row">
-      <span class="ctrl-label">风险范围 <span class="ctrl-val" id="poseRiskVal">仅疑似俯卧</span></span>
       <div class="toggle-group">
-        <button class="toggle-btn" id="poseProneOnly" type="button">仅俯卧</button>
-        <button class="toggle-btn" id="poseIncludeSide" type="button">俯卧 + 侧卧</button>
+        <button class="toggle-btn selected" id="screenSave" type="button">保存屏幕设置</button>
       </div>
-      <div class="ctrl-hint">这里只改变风险候选范围，不改变姿态统计；2D 关键点无法可靠确认真实睡姿。</div>
+    </div>
+    <div class="ctrl-hint">按系统记录的最后操作时间熄屏；设备上的视频/音频正在播放时保持常亮。白天和夜晚分别设置，0 表示该时段永不自动熄屏。白天人感亮屏需要开启移动侦测；NPU 检出人时点亮并保持，离开后按等待时间熄灭。熄屏不影响摄像头采集、推流和网页控制。</div>
+  </div>
+
+  <!-- 移动侦测设置 -->
+  <div class="section" id="motionSettings">
+    <div class="section-title">移动侦测设置</div>
+
+    <div class="ctrl-row">
+      <span class="ctrl-label">侦测开关 <span class="ctrl-val" id="motionModeVal">关</span></span>
+      <div class="toggle-group">
+        <button class="toggle-btn" id="motionOn">开启</button>
+        <button class="toggle-btn" id="motionOff">关闭</button>
+      </div>
     </div>
 
     <div class="ctrl-row">
-      <span class="ctrl-label">面部可见性 <span class="ctrl-val" id="faceVisibilityVal">关闭</span></span>
+      <span class="ctrl-label">灵敏度 <span class="ctrl-val" id="motionSensVal">中</span></span>
       <div class="toggle-group">
-        <button class="toggle-btn" id="faceVisibilityOn" type="button">风险时按需分析</button>
-        <button class="toggle-btn" id="faceVisibilityOff" type="button">关闭</button>
+        <button class="toggle-btn" data-motion-sens="0">低</button>
+        <button class="toggle-btn" data-motion-sens="1">中</button>
+        <button class="toggle-btn" data-motion-sens="2">高</button>
       </div>
-      <div class="ctrl-hint">仅在已有姿态风险候选时裁剪头部区域运行，不持续占用 NPU；结果只作为附加证据。</div>
-    </div>
-
-    <div class="ctrl-row">
-      <span class="ctrl-label">实验性姿态通知 <span class="ctrl-val" id="poseNotifyVal">关闭</span></span>
-      <div class="toggle-group">
-        <button class="toggle-btn" id="poseNotifyOn" type="button">开启通知</button>
-        <button class="toggle-btn" id="poseNotifyOff" type="button">保持影子模式</button>
-      </div>
-      <div class="ctrl-hint" id="poseObservationHint">建议先完成至少 24 小时影子观察并反馈若干次。发现两人、成人体型或陪护缓冲证据时，始终不发送姿态通知。</div>
     </div>
 
     <div class="ctrl-row">
@@ -641,38 +655,15 @@
       <div class="roi-wrap" id="roiWrap">
         <img id="roiImg" src="" alt="当前画面快照">
         <div class="roi-box" id="roiSavedBox"></div>
-        <div class="roi-box" id="roiDrawBox" style="border-color:#4ade80;background:rgba(74,222,128,0.12)"></div>
+        <div class="roi-box" id="roiDrawBox"></div>
       </div>
-      <div class="roi-hint">在快照上框出需要关注动作的区域（绿框）。它不参与宝宝身份或成人陪护判断。</div>
+      <div class="roi-hint">在快照上框出需要关注动作的区域（绿框）。</div>
       <div class="ctrl-row">
         <span class="ctrl-label">保存框选</span>
         <div class="toggle-group">
-          <button class="toggle-btn" id="roiSave" style="background:#166534;color:#fff">保存</button>
+          <button class="toggle-btn selected" id="roiSave">保存</button>
           <button class="toggle-btn" id="roiCancel">取消</button>
         </div>
-      </div>
-    </div>
-
-    <div class="calibration-box" id="calibrationBox">
-      <div class="calibration-title">场景校准向导</div>
-      <div class="calibration-note">建议按 1→2 完成；只保存底噪和体型比例统计，不保存录音、截图或身份。</div>
-      <div class="calibration-steps">
-        <div class="calibration-step">
-          <strong>1. 房间底噪</strong>
-          <div class="calibration-status" id="ambientCalibrationStatus">等待校准</div>
-          <div class="calibration-progress"><i id="ambientCalibrationProgress"></i></div>
-          <button class="toggle-btn" id="startAmbientCalibration" type="button">开始约 15 秒校准</button>
-        </div>
-        <div class="calibration-step">
-          <strong>2. 成人常见站位</strong>
-          <div class="calibration-status" id="adultCalibrationStatus">等待校准</div>
-          <div class="calibration-progress"><i id="adultCalibrationProgress"></i></div>
-          <button class="toggle-btn" id="startAdultCalibration" type="button">开始约 16 秒校准</button>
-        </div>
-      </div>
-      <div class="calibration-actions">
-        <button class="toggle-btn" id="cancelCalibration" type="button">取消当前校准</button>
-        <button class="toggle-btn" id="resetCalibration" type="button">恢复默认参考</button>
       </div>
     </div>
 
@@ -688,13 +679,80 @@
     <div class="ctrl-row">
       <span class="ctrl-label">添加设备</span>
       <div class="toggle-group">
-        <input type="text" id="barkNameInput" placeholder="备注（如 妈妈）">
+        <input type="text" id="barkNameInput" placeholder="备注（如 门口）">
         <input type="password" id="barkKeyInput" placeholder="Bark Key（App 内复制）">
         <button class="toggle-btn" id="barkAdd">添加</button>
       </div>
     </div>
 
-    <div class="pan-hint" id="babySettingsHint">重点区域仅限定动作检测；正常守护的成人陪护判断仍使用完整画面。事件短片保存在设备端，可在时间线中逐条删除。</div>
+    <div class="pan-hint" id="motionSettingsHint">动作事件会保存事件前后画面短片，可在时间线中逐条删除。</div>
+  </div>
+
+  <div class="section" id="visionSection">
+    <div class="section-title">视觉检测（端侧 NPU）</div>
+    <div class="ctrl-row">
+      <span class="ctrl-label">已启用 <span class="ctrl-val" id="visionEnabledCount">0</span> 类</span>
+      <span class="ctrl-val" id="visionNpuState">未加载</span>
+    </div>
+    <div class="ctrl-row">
+      <span class="ctrl-hint" id="visionLatest">最近检出：暂无</span>
+    </div>
+    <div class="vision-toolbar">
+      <input type="text" id="visionSearch" placeholder="搜索类别（中文/英文）">
+      <button class="toggle-btn" id="visionCommonBtn">常用</button>
+      <button class="toggle-btn" id="visionAllBtn">全部</button>
+    </div>
+    <div class="vision-grid" id="visionGrid"></div>
+    <div class="ctrl-row">
+      <button class="toggle-btn selected" id="visionSaveBtn">保存类别</button>
+      <span class="ctrl-hint">端侧判断，不依赖服务器；Frigate 只做录像。</span>
+    </div>
+  </div>
+
+  <div class="section" id="storageSection">
+    <div class="section-title">事件存储</div>
+    <div class="ctrl-row">
+      <span class="ctrl-label">SMB 远程存储 <span class="ctrl-val" id="smbStateVal">未启用</span></span>
+      <button class="toggle-btn" id="smbToggle">启用</button>
+    </div>
+    <div class="ctrl-row">
+      <span class="ctrl-label">服务器</span>
+      <div class="toggle-group">
+        <input type="text" id="smbHost" placeholder="IP 或主机名">
+        <input type="text" id="smbPort" placeholder="端口 445" inputmode="numeric">
+      </div>
+    </div>
+    <div class="ctrl-row">
+      <span class="ctrl-label">共享与目录</span>
+      <div class="toggle-group">
+        <input type="text" id="smbShare" placeholder="共享名">
+        <input type="text" id="smbDir" placeholder="目录 e11-events">
+      </div>
+    </div>
+    <div class="ctrl-row">
+      <span class="ctrl-label">账号</span>
+      <div class="toggle-group">
+        <input type="text" id="smbUser" placeholder="用户名">
+        <input type="password" id="smbpassword" placeholder="密码（留空保持不变）">
+      </div>
+    </div>
+    <div class="ctrl-row">
+      <span class="ctrl-label">短片保留天数</span>
+      <div class="toggle-group">
+        <input type="text" id="retentionDays" placeholder="0 表示不限" inputmode="numeric">
+        <span class="ctrl-val" id="retentionHint">0 = 不限天数</span>
+      </div>
+    </div>
+    <div class="ctrl-row">
+      <div class="toggle-group">
+        <button class="toggle-btn selected" id="smbSave">保存</button>
+        <button class="toggle-btn" id="smbTest">测试连接</button>
+      </div>
+    </div>
+    <div class="ctrl-row">
+      <span class="ctrl-hint" id="smbStats">短片 0 段 · 0 B</span>
+    </div>
+    <div class="ctrl-hint">未启用时短片保存在本机；填好服务器与共享名后保存即启用，上传到 SMB 成功后删除本地副本，播放时从 SMB 流式读取。</div>
   </div>
 
   <div class="status" id="status">连接中...</div>
@@ -731,14 +789,20 @@ function isLanHostname(hostname) {
 }
 
 function preferredStreamMode() {
-  const directLanHttp = location.protocol === 'http:' &&
-    location.port === '8080' && isLanHostname(location.hostname);
-  return directLanHttp ? 'webrtc' : 'hls';
+  // 默认 HLS：经同源 /media/cam 代理 + cookie 鉴权，无需浏览器弹框。
+  // WebRTC 直连 8889 需 Basic Auth 弹框，仅作手动低延迟选项（?stream=webrtc）。
+  return 'hls';
+}
+
+function videoCreds() {
+  if (!apiUsername || !videoToken) return '';
+  return `user=${encodeURIComponent(apiUsername)}&password=${encodeURIComponent(videoToken)}`;
 }
 
 function webRtcPlayerUrl() {
   const host = location.hostname.includes(':') ? `[${location.hostname}]` : location.hostname;
-  return `http://${host}:8889/cam/`;
+  const creds = videoCreds();
+  return `http://${host}:8889/cam/` + (creds ? `?${creds}` : '');
 }
 
 async function canReachWebRtcPlayer() {
@@ -816,7 +880,7 @@ async function probeHlsPlaylist() {
     const timeout = window.setTimeout(() => controller.abort(), 6000);
     try {
       const response = await fetch(`/media/cam/index.m3u8?probe=${Date.now()}`, {
-        cache: 'no-store', signal: controller.signal
+        cache: 'no-store', signal: controller.signal, credentials: 'same-origin'
       });
       const manifest = response.ok ? await response.text() : '';
       if (manifest.includes('#EXTM3U')) return true;
@@ -862,18 +926,33 @@ async function initVideoStream() {
   else activateHlsMode();
 }
 
-// ===== API =====
+// ===== API / 登录 =====
 const tokenKey = 'e11_api_token';
+const videoTokenKey = 'e11_video_token';
+const usernameKey = 'e11_username';
 let apiToken = sessionStorage.getItem(tokenKey) || '';
+let videoToken = sessionStorage.getItem(videoTokenKey) || '';
+let apiUsername = sessionStorage.getItem(usernameKey) || '';
+let statusTimer = 0, eventsTimer = 0, visionTimer = 0;
+
 function authHeaders() {
   return apiToken ? { 'Authorization': `Bearer ${apiToken}` } : {};
 }
+
+function showLogin() {
+  $('loginOverlay').style.display = 'flex';
+  $('appWrap').style.display = 'none';
+}
+
 async function api(path) {
   try {
     const r = await fetch(path, { headers: authHeaders(), cache: 'no-store' });
     if (r.status === 401) {
-      $('authSection').style.display = 'block';
-      toast('请输入 API Token');
+      sessionStorage.removeItem(tokenKey);
+      sessionStorage.removeItem(videoTokenKey);
+      sessionStorage.removeItem(usernameKey);
+      apiToken = ''; videoToken = ''; apiUsername = '';
+      showLogin();
       return null;
     }
     return await r.json();
@@ -882,14 +961,81 @@ async function api(path) {
     return null;
   }
 }
-initVideoStream();
 
-$('saveToken').addEventListener('click', () => {
-  apiToken = $('apiToken').value.trim();
-  sessionStorage.setItem(tokenKey, apiToken);
-  $('authSection').style.display = 'none';
+function startApp() {
+  initVideoStream();
   refreshStatus();
-});
+  loadEvents();
+  loadVision();
+  loadStorage();
+  loadScreenPolicy();
+  if (!statusTimer) statusTimer = setInterval(() => { if (!document.hidden) refreshStatus(); }, 2000);
+  if (!eventsTimer) eventsTimer = setInterval(() => { if (!document.hidden) loadEvents(); }, 5000);
+  if (!visionTimer) visionTimer = setInterval(() => { if (!document.hidden) loadVision(); }, 5000);
+}
+
+async function login() {
+  const username = $('loginUsername').value.trim();
+  const password = $('loginPassword').value;
+  $('loginError').textContent = '';
+  if (!username || !password) { $('loginError').textContent = '请输入用户名和密码'; return; }
+  try {
+    const r = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    if (r.status === 401) { $('loginError').textContent = '用户名或密码错误'; return; }
+    const data = await r.json();
+    if (!data.ok) { $('loginError').textContent = '登录失败'; return; }
+    apiToken = data.token;
+    videoToken = data.videoToken;
+    apiUsername = data.username;
+    sessionStorage.setItem(tokenKey, apiToken);
+    sessionStorage.setItem(videoTokenKey, videoToken);
+    sessionStorage.setItem(usernameKey, apiUsername);
+    $('loginPassword').value = '';
+    $('loginOverlay').style.display = 'none';
+    $('appWrap').style.display = 'block';
+    if (apiUsername === 'admin') $('defaultPwWarning').style.display = 'block';
+    startApp();
+  } catch (e) {
+    $('loginError').textContent = '登录请求失败';
+  }
+}
+
+async function changePassword() {
+  const curUser = $('curUsername').value.trim();
+  const curPw = $('curPassword').value;
+  const newUser = $('newUsername').value.trim();
+  const newPw = $('newPassword').value;
+  if (!curUser || !curPw || !newPw) { toast('请填写当前密码和新密码'); return; }
+  try {
+    const r = await fetch('/api/password', {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: curUser, currentPassword: curPw, newUsername: newUser, newPassword: newPw })
+    });
+    const data = await r.json();
+    if (r.status === 401 || !data.ok) { toast('当前用户名或密码错误'); return; }
+    apiToken = data.token;
+    videoToken = data.videoToken;
+    apiUsername = data.username;
+    sessionStorage.setItem(tokenKey, apiToken);
+    sessionStorage.setItem(videoTokenKey, videoToken);
+    sessionStorage.setItem(usernameKey, apiUsername);
+    $('defaultPwWarning').style.display = 'none';
+    $('curPassword').value = ''; $('newPassword').value = '';
+    toast('密码已修改，视频与管理页面已同步');
+    refreshStatus();
+  } catch (e) {
+    toast('修改密码失败');
+  }
+}
+
+$('loginBtn').addEventListener('click', login);
+$('loginPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
+$('changePasswordBtn').addEventListener('click', changePassword);
 
 $('refreshPage').addEventListener('click', () => {
   $('refreshPage').textContent = '刷新中…';
@@ -903,17 +1049,14 @@ const shanghaiDateTime = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
 });
 const decisionNames = {
-  suppressed: '成人在场 · 未通知',
   notified: '已触发通知',
-  armed: '通知已恢复',
   not_configured: '仅端侧记录',
-  merged: '已合并·不重复通知',
+  merged: '已合并 · 不重复通知',
   recorded: '已记录'
 };
-const eventKindNames = { incident: '◈ 事件会话', motion: '⚠ 画面动作', cry: '◉ 哭声', posture: '◆ 姿态候选', state: '● 状态变化', test: '▣ 手动测试' };
+const eventKindNames = { incident: '⚠ 动作事件', motion: '⚠ 画面动作', state: '● 状态变化', test: '▣ 手动测试' };
 let eventRenderSignature = '';
-let latestGuardianStorage = {};
-let healthRequestInFlight = false;
+let latestEventStorage = {};
 let eventsRequestInFlight = false;
 let statusRequestInFlight = false;
 
@@ -929,61 +1072,207 @@ function formatCapacity(value) {
   return formatBytes(n);
 }
 
-function formatSignedCapacity(value) {
-  const n = Number(value || 0);
-  if (Math.abs(n) < 1024) return '无明显变化';
-  return `${n > 0 ? '+' : '−'}${formatCapacity(Math.abs(n))}`;
+
+// ===== 视觉检测（端侧 NPU 多类别）=====
+const COCO_ZH = {
+  0:'人',1:'自行车',2:'汽车',3:'摩托车',4:'飞机',5:'公交车',6:'火车',7:'卡车',8:'船',
+  9:'红绿灯',10:'消防栓',11:'停止标志',12:'停车计时器',13:'长椅',14:'鸟',15:'猫',16:'狗',
+  17:'马',18:'羊',19:'牛',20:'大象',21:'熊',22:'斑马',23:'长颈鹿',24:'背包',25:'伞',
+  26:'手提包',27:'领带',28:'行李箱',29:'飞盘',30:'滑雪板',31:'单板滑雪',32:'球',33:'风筝',
+  34:'棒球棒',35:'棒球手套',36:'滑板',37:'冲浪板',38:'网球拍',39:'瓶子',40:'酒杯',41:'杯子',
+  42:'叉子',43:'刀',44:'勺子',45:'碗',46:'香蕉',47:'苹果',48:'三明治',49:'橙子',50:'西兰花',
+  51:'胡萝卜',52:'热狗',53:'披萨',54:'甜甜圈',55:'蛋糕',56:'椅子',57:'沙发',58:'盆栽',59:'床',
+  60:'餐桌',61:'马桶',62:'电视',63:'笔记本',64:'鼠标',65:'遥控器',66:'键盘',67:'手机',
+  68:'微波炉',69:'烤箱',70:'烤面包机',71:'水槽',72:'冰箱',73:'书',74:'时钟',75:'花瓶',
+  76:'剪刀',77:'泰迪熊',78:'吹风机',79:'牙刷'
+};
+const VISION_COMMON = [0,15,16,2,1,3,5,7,24,26,28,39,41,56,57,59,62,63,67,65,73,74,72,66,32,14];
+let visionState = { enabled: new Set(), classes: [], detections: [], lastSeen: {}, loaded: false, npuLoaded: false };
+let visionShowAll = false;
+
+function visionLabel(id) {
+  return COCO_ZH[id] || ((visionState.classes.find(c => c.id === id) || {}).name) || ('#' + id);
 }
 
-function hasMetric(value) { return value !== null && value !== undefined && Number.isFinite(Number(value)); }
-
-async function loadHealth() {
-  if (healthRequestInFlight) return;
-  healthRequestInFlight = true;
+async function loadVision() {
   try {
-    const j = await api('/api/health');
-    if (!j?.ok) return;
-  const issues = j.currentIssues || [];
-  const chip = $('healthChip');
-  chip.classList.toggle('warn', issues.length > 0);
-  chip.textContent = Number(j.sampleCount || 0) <= 0
-    ? '采集中' : (issues.length ? `需检查 ${issues.length} 项` : '当前正常');
-  $('healthCoverage').textContent = Number(j.sampleCount || 0) > 0
-    ? `滚动 24 小时 · ${j.sampleCount} 个分钟样本 · 已覆盖约 ${j.coverageMinutes} 分钟`
-    : '等待首个健康样本…';
+    const r = await fetch('/api/vision', { headers: authHeaders(), cache: 'no-store' });
+    if (r.status === 401) return;
+    const d = await r.json();
+    if (!d.ok) return;
+    visionState.enabled = new Set(d.enabled || []);
+    visionState.classes = d.classes || [];
+    visionState.detections = d.detections || [];
+    visionState.lastSeen = d.lastSeen || {};
+    visionState.loaded = true;
+    visionState.npuLoaded = !!d.npuLoaded;
+    renderVision();
+  } catch (_) {}
+}
 
-  $('healthCamera').textContent = hasMetric(j.cameraAvailabilityPercent)
-    ? `画面 ${Number(j.cameraAvailabilityPercent).toFixed(1)}% · ${hasMetric(j.averageEncodedFps) ? Number(j.averageEncodedFps).toFixed(1) : '—'} fps`
-    : '尚无应运行样本';
-  $('healthCameraNote').textContent = hasMetric(j.streamAvailabilityPercent)
-    ? `编码可用 ${Number(j.streamAvailabilityPercent).toFixed(1)}% · 卡帧 ${j.cameraFreezeEpisodes || 0} 次`
-    : '隐私模式或等待采集时不计为故障';
+function renderVision() {
+  $('visionEnabledCount').textContent = String(visionState.enabled.size);
+  $('visionNpuState').textContent = !visionState.loaded ? '未加载'
+    : (visionState.npuLoaded ? '运行中' : '模型未加载');
 
-  $('healthNpu').textContent = hasMetric(j.npuAvailabilityPercent)
-    ? `更新 ${Number(j.npuAvailabilityPercent).toFixed(1)}% · ${hasMetric(j.averageNpuInferenceMs) ? Math.round(Number(j.averageNpuInferenceMs)) : '—'} ms`
-    : '守护未运行';
-  $('healthNpuNote').textContent = hasMetric(j.npuAvailabilityPercent)
-    ? `单次最高 ${j.maximumNpuInferenceMs || 0} ms`
-    : '守护关闭时不计入故障率';
+  const counts = {};
+  for (const d of visionState.detections) {
+    const label = visionLabel(d.classId);
+    counts[label] = (counts[label] || 0) + 1;
+  }
+  const parts = Object.entries(counts).map(([label, n]) => `${label}×${n}`);
+  const seenLabels = Object.keys(visionState.lastSeen);
+  if (parts.length) {
+    $('visionLatest').textContent = '最近检出：' + parts.join('、');
+  } else if (seenLabels.length) {
+    $('visionLatest').textContent = '最近检出：' + seenLabels.slice(0, 6).join('、');
+  } else {
+    $('visionLatest').textContent = '最近检出：暂无';
+  }
 
-  $('healthAudio').textContent = hasMetric(j.audioAvailabilityPercent)
-    ? `音频更新 ${Number(j.audioAvailabilityPercent).toFixed(1)}%`
-    : '守护未运行';
-  $('healthAudioNote').textContent = hasMetric(j.audioAvailabilityPercent)
-    ? '按最近音频分析时间判断，不保存录音'
-    : '守护关闭时不计入故障率';
+  const q = ($('visionSearch').value || '').trim().toLowerCase();
+  const commonSet = new Set(VISION_COMMON);
+  const items = visionState.classes.filter(c => {
+    if (!visionShowAll && !commonSet.has(c.id) && !visionState.enabled.has(c.id)) return false;
+    if (!q) return true;
+    return (COCO_ZH[c.id] || '').includes(q) || c.name.toLowerCase().includes(q);
+  });
+  items.sort((a, b) => {
+    const ac = commonSet.has(a.id) ? 0 : 1;
+    const bc = commonSet.has(b.id) ? 0 : 1;
+    return ac !== bc ? ac - bc : a.id - b.id;
+  });
 
-  $('healthRuntime').textContent = `可用 ${formatCapacity(j.freeStorageBytes)}`;
-  $('healthRuntimeNote').textContent =
-    `24 小时启动 ${j.serviceStartCount || 0} 次 · 额外重启 ${j.additionalRestartCount || 0} · ` +
-    `空间 ${formatSignedCapacity(j.freeStorageDeltaBytes)} · 短片 ${formatSignedCapacity(j.clipStorageDeltaBytes)}`;
-    $('healthThermalNote').textContent = issues.length
-      ? `当前：${issues.join('；')}。${j.thermalNote || ''}`
-      : (j.thermalNote || 'Thermal HAL 不可用，不依赖温度数据。');
-  } finally {
-    healthRequestInFlight = false;
+  const grid = $('visionGrid');
+  grid.innerHTML = '';
+  if (!items.length) {
+    grid.innerHTML = '<div class="ctrl-hint" style="grid-column:1/-1;padding:8px 0">没有匹配的类别</div>';
+    return;
+  }
+  for (const c of items) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'vision-chip' + (visionState.enabled.has(c.id) ? ' on' : '');
+    chip.innerHTML = `<span class="dot"></span><span class="zh">${COCO_ZH[c.id] || c.name}</span>`;
+    chip.addEventListener('click', () => {
+      if (visionState.enabled.has(c.id)) visionState.enabled.delete(c.id);
+      else visionState.enabled.add(c.id);
+      chip.classList.toggle('on', visionState.enabled.has(c.id));
+      $('visionEnabledCount').textContent = String(visionState.enabled.size);
+    });
+    grid.appendChild(chip);
   }
 }
+
+async function saveVision() {
+  const ids = Array.from(visionState.enabled).join(',');
+  try {
+    const r = await fetch('/api/vision?classes=' + encodeURIComponent(ids), {
+      headers: authHeaders(), cache: 'no-store'
+    });
+    const d = await r.json();
+    if (d.ok) {
+      toast('已保存 ' + visionState.enabled.size + ' 类');
+      await loadVision();
+    } else {
+      toast('保存失败');
+    }
+  } catch (_) { toast('保存失败'); }
+}
+
+$('visionSearch').addEventListener('input', renderVision);
+$('visionCommonBtn').addEventListener('click', () => { visionShowAll = false; renderVision(); });
+$('visionAllBtn').addEventListener('click', () => { visionShowAll = true; renderVision(); });
+$('visionSaveBtn').addEventListener('click', saveVision);
+
+// ===== 事件存储（SMB 远程）=====
+let smbEnabled = false;
+
+function applySmbToggle() {
+  $('smbToggle').classList.toggle('selected', smbEnabled);
+  $('smbToggle').textContent = smbEnabled ? '已启用' : '启用';
+  $('smbStateVal').textContent = smbEnabled ? '已启用' : '未启用';
+}
+
+async function loadStorage() {
+  try {
+    const r = await fetch('/api/storage', { headers: authHeaders(), cache: 'no-store' });
+    if (r.status === 401) return;
+    const d = await r.json();
+    if (!d.ok) return;
+    const s = d.smb || {};
+    $('smbHost').value = s.host || '';
+    $('smbPort').value = s.port || 445;
+    $('smbShare').value = s.share || '';
+    $('smbDir').value = s.dir || 'e11-events';
+    $('smbUser').value = s.user || '';
+    $('retentionDays').value = String(d.retentionDays ?? 0);
+    updateRetentionHint();
+    smbEnabled = !!d.smbConfigured;
+    applySmbToggle();
+    $('smbStats').textContent = `短片 ${d.clipCount} 段 · ${formatBytes(d.clipBytes)}`;
+  } catch (_) {}
+}
+
+function smbFormParams() {
+  const params = new URLSearchParams();
+  params.set('host', $('smbHost').value.trim());
+  params.set('port', $('smbPort').value.trim() || '445');
+  params.set('share', $('smbShare').value.trim());
+  params.set('user', $('smbUser').value.trim());
+  params.set('dir', $('smbDir').value.trim() || 'e11-events');
+  params.set('retentionDays', String(Math.max(0, Math.min(3650, parseInt($('retentionDays').value, 10) || 0))));
+  const pw = $('smbpassword').value;
+  if (pw) params.set('password', pw);
+  return params;
+}
+
+function updateRetentionHint() {
+  const n = Math.max(0, Math.min(3650, parseInt($('retentionDays').value, 10) || 0));
+  $('retentionHint').textContent = n > 0 ? `超过 ${n} 天的短片自动删除` : '0 = 不限天数';
+}
+
+async function saveStorage() {
+  const params = smbFormParams();
+  // 填了服务器和共享名就视为启用，避免“保存了却没生效”的困惑。
+  const enabled = (params.get('host') && params.get('share')) ? true : smbEnabled;
+  params.set('enabled', enabled ? 'true' : 'false');
+  try {
+    const r = await fetch('/api/storage?' + params.toString(), { headers: authHeaders(), cache: 'no-store' });
+    const d = await r.json();
+    if (d.ok) {
+      smbEnabled = enabled;
+      applySmbToggle();
+      toast('已保存');
+      $('smbpassword').value = '';
+      await loadStorage();
+    } else {
+      toast('保存失败');
+    }
+  } catch (_) { toast('保存失败'); }
+}
+
+async function testStorage() {
+  const params = smbFormParams();
+  params.set('test', '1');
+  try {
+    const r = await fetch('/api/storage?' + params.toString(), { headers: authHeaders(), cache: 'no-store' });
+    const d = await r.json();
+    toast(d.testOk ? (d.testMessage || 'SMB 连接成功') : ('连接失败：' + (d.testMessage || '未知原因')));
+  } catch (_) { toast('测试请求失败'); }
+}
+
+$('smbToggle').addEventListener('click', async () => {
+  smbEnabled = !smbEnabled;
+  applySmbToggle();
+  try {
+    await fetch('/api/storage?enabled=' + (smbEnabled ? 'true' : 'false'), { headers: authHeaders(), cache: 'no-store' });
+    toast(smbEnabled ? '已启用 SMB 存储' : '已停用 SMB 存储');
+  } catch (_) { toast('切换失败'); }
+});
+$('smbSave').addEventListener('click', saveStorage);
+$('smbTest').addEventListener('click', testStorage);
+$('retentionDays').addEventListener('input', updateRetentionHint);
 
 function appendText(parent, className, text, tag = 'div') {
   const el = document.createElement(tag);
@@ -993,7 +1282,7 @@ function appendText(parent, className, text, tag = 'div') {
   return el;
 }
 
-async function loadGuardianEvents(force = false) {
+async function loadEvents(force = false) {
   if (eventsRequestInFlight) {
     if (force) eventRenderSignature = '';
     return;
@@ -1003,21 +1292,21 @@ async function loadGuardianEvents(force = false) {
     const j = await api('/api/events?limit=40');
     if (!j || !j.ok) return;
   const storage = j.storage || {};
-  latestGuardianStorage = storage;
+  latestEventStorage = storage;
   const storedClipCount = Number(storage.clipCount || 0);
   $('eventStorageVal').textContent =
     `端侧 ${storedClipCount}/${storage.maxClipCount || 60} 段 · ${formatBytes(storage.totalBytes)}`;
   $('clearClipsBtn').disabled = storedClipCount <= 0;
 
   const events = j.events || [];
-  const signature = events.map(e => `${e.id}:${e.lastOccurredAt}:${e.clipStatus}:${e.clipSizeBytes}:${e.feedback || ''}:${(e.observations || []).length}`).join('|');
+  const signature = events.map(e => `${e.id}:${e.lastOccurredAt}:${e.clipStatus}:${e.clipSizeBytes}:${(e.observations || []).length}`).join('|');
   if (!force && signature === eventRenderSignature) return;
   eventRenderSignature = signature;
 
   const list = $('eventList');
   list.replaceChildren();
   if (!events.length) {
-    appendText(list, 'event-empty', '暂无守护事件');
+    appendText(list, 'event-empty', '暂无事件');
     return;
   }
 
@@ -1034,7 +1323,7 @@ async function loadGuardianEvents(force = false) {
       ? `${startedText} → ${shanghaiDateTime.format(new Date(endedAt))}`
       : startedText;
     appendText(top, 'event-time', timeText, 'time');
-    appendText(top, 'event-time', eventKindNames[event.kind] || '● 守护事件', 'span');
+    appendText(top, 'event-time', eventKindNames[event.kind] || '● 事件', 'span');
     appendText(top, 'event-decision', decisionNames[event.decision] || '已记录', 'span');
     card.appendChild(top);
     appendText(card, 'event-title', event.title);
@@ -1042,23 +1331,9 @@ async function loadGuardianEvents(force = false) {
     appendText(card, 'event-reason', `判断原因：${event.reason}`);
 
     const observations = event.observations || [];
-    const latestObservation = observations[observations.length - 1] || {};
-    const lensCoveredEvent = latestObservation.visionRefreshStatus === 'lens_covered';
-    const metrics = [];
-    if (lensCoveredEvent) {
-      metrics.push(event.clipStatus === 'none'
-        ? '仅音频 · 未分析画面 · 无画面短片'
-        : '仅音频 · 本次未分析画面');
-    } else if (event.kind !== 'state' || Number(event.personCount || 0) > 0) {
-      metrics.push(`画面人体 ${Number(event.personCount || 0)}`);
+    if (event.kind !== 'state') {
+      appendText(card, 'event-meta', `画面人体 ${Number(event.personCount || 0)} · 动作 ×${Number(event.motionCount || 0)}`);
     }
-    if (Number(event.adultLikePersonCount || 0) > 0) {
-      metrics.push(`成人体型证据 ${event.adultLikePersonCount}`);
-    }
-    if (event.cryScore !== null && event.cryScore !== undefined) {
-      metrics.push(`哭声匹配 ${Math.round(Number(event.cryScore) * 100)}%`);
-    }
-    if (metrics.length) appendText(card, 'event-meta', metrics.join(' · '));
 
     if (observations.length > 1) {
       const details = document.createElement('details');
@@ -1068,44 +1343,18 @@ async function loadGuardianEvents(force = false) {
       details.appendChild(summary);
       const observationList = document.createElement('div');
       observationList.className = 'event-observation-list';
-      for (const item of [...observations].reverse()) {
+      for (const item of observations) {
         const row = document.createElement('div');
         row.className = 'event-observation';
-        const label = eventKindNames[item.kind] || '● 守护信号';
-        const refresh = item.visionRefreshStatus === 'lens_covered'
-          ? ' · 仅音频'
-          : item.visionRefreshStatus === 'refreshed'
-            ? ` · NPU ${Number(item.visionInferenceMs || 0)}ms`
-            : (item.visionRefreshStatus && item.visionRefreshStatus !== 'not_requested'
-              ? ` · NPU ${item.visionRefreshStatus}` : '');
+        const label = eventKindNames[item.kind] || eventKindNames.incident;
         const heading = document.createElement('strong');
-        heading.textContent = `${shanghaiDateTime.format(new Date(item.occurredAt))} · ${label}${refresh}`;
+        heading.textContent = `${shanghaiDateTime.format(new Date(item.occurredAt))} · ${label}`;
         row.appendChild(heading);
         row.appendChild(document.createTextNode(`：${item.reason || item.summary || '已记录'}`));
         observationList.appendChild(row);
       }
       details.appendChild(observationList);
       card.appendChild(details);
-    }
-
-    if (['incident', 'motion', 'cry', 'posture'].includes(event.kind)) {
-      const feedback = document.createElement('div');
-      feedback.className = 'feedback-actions';
-      appendText(feedback, 'feedback-label', '这次实际情况：', 'span');
-      const choices = event.kind === 'posture'
-        ? [['correct', '判断正确'], ['incorrect', '判断错误'], ['caregiver_present', '成人在场']]
-        : [
-          ['attention', '确实需要关注'],
-          ['false_alarm', '误报'],
-          ['caregiver_present', '成人在场']
-        ];
-      for (const [value, label] of choices) {
-        const button = appendText(feedback, `toggle-btn${event.feedback === value ? ' selected' : ''}`, label, 'button');
-        button.type = 'button';
-        button.dataset.eventFeedback = event.id;
-        button.dataset.feedbackValue = value;
-      }
-      card.appendChild(feedback);
     }
 
     if (event.clipStatus !== 'none') {
@@ -1119,9 +1368,8 @@ async function loadGuardianEvents(force = false) {
         );
         const play = appendText(actions, 'toggle-btn', '播放短片', 'button');
         play.type = 'button'; play.dataset.eventPlay = event.id;
-        const del = appendText(actions, 'toggle-btn', '删除短片', 'button');
+        const del = appendText(actions, 'toggle-btn danger', '删除短片', 'button');
         del.type = 'button'; del.dataset.eventDelete = event.id;
-        del.style.background = '#7f1d1d'; del.style.color = '#fff';
       } else {
         const clipText = {
           pending: '正在录制：事件前约 10 秒 + 事件后约 20 秒',
@@ -1143,20 +1391,6 @@ async function loadGuardianEvents(force = false) {
 $('eventList').addEventListener('click', async e => {
   const button = e.target.closest('button');
   if (!button) return;
-  if (button.dataset.eventFeedback) {
-    const j = await api(
-      `/api/events?feedback=${encodeURIComponent(button.dataset.eventFeedback)}` +
-      `&value=${encodeURIComponent(button.dataset.feedbackValue)}`
-    );
-    if (j?.ok) {
-      toast('反馈已保存在设备端');
-      eventRenderSignature = '';
-      loadGuardianEvents(true);
-    } else {
-      toast('反馈保存失败');
-    }
-    return;
-  }
   if (button.dataset.eventPlay) {
     const card = button.closest('.event-card');
     const old = card.querySelector('video');
@@ -1180,7 +1414,7 @@ $('eventList').addEventListener('click', async e => {
     if (j && j.ok) {
       toast('端侧短片已删除');
       eventRenderSignature = '';
-      loadGuardianEvents(true);
+      loadEvents(true);
     } else {
       toast('短片删除失败');
     }
@@ -1195,18 +1429,16 @@ $('testClipBtn').addEventListener('click', async () => {
   if (j && j.ok) {
     toast('测试短片录制中，约 20 秒后可播放');
     eventRenderSignature = '';
-    loadGuardianEvents(true);
+    loadEvents(true);
   } else {
-    toast(j?.error === 'lens_cover_closed'
-      ? '镜头罩关闭时不生成画面短片'
-      : '请先开启正常守护和摄像头');
+    toast('请先开启移动侦测和摄像头');
   }
 });
 
 $('clearClipsBtn').addEventListener('click', async () => {
   const button = $('clearClipsBtn');
-  const count = Number(latestGuardianStorage.clipCount || 0);
-  const bytes = Number(latestGuardianStorage.totalBytes || 0);
+  const count = Number(latestEventStorage.clipCount || 0);
+  const bytes = Number(latestEventStorage.totalBytes || 0);
   if (count <= 0) {
     toast('当前没有可清理的历史短片');
     return;
@@ -1227,7 +1459,7 @@ $('clearClipsBtn').addEventListener('click', async () => {
       ? `已清理 ${cleanup.deletedCount || 0} 段，另有 ${failed} 段失败`
       : `已清理 ${cleanup.deletedCount || 0} 段，释放 ${formatBytes(cleanup.freedBytes)}`);
     eventRenderSignature = '';
-    await loadGuardianEvents(true);
+    await loadEvents(true);
   } else {
     button.disabled = false;
     toast('历史短片清理失败');
@@ -1298,170 +1530,35 @@ document.addEventListener('click', async (e) => {
     toast(`场景: ${names[mode]}`);
   }
 
-  // data-baby-sens 属性（宝宝守护灵敏度）
-  if (btn.dataset.babySens !== undefined) {
-    const s = parseInt(btn.dataset.babySens);
-    await api(`/api/baby?sensitivity=${s}`);
-    $('babySensVal').textContent = ['低', '中', '高'][s];
+  // data-motion-sens 属性（移动侦测灵敏度）
+  if (btn.dataset.motionSens !== undefined) {
+    const s = Number(btn.dataset.motionSens);
+    await api(`/api/motion?sensitivity=${s}`);
+    $('motionSensVal').textContent = ['低', '中', '高'][s] || '中';
     toast(`灵敏度: ${['低', '中', '高'][s]}`);
+    refreshStatus();
   }
 });
 
-// 宝宝守护开关
-async function setBaby(on) {
-  const j = await api(`/api/baby?on=${on}`);
-  if (j && j.ok) {
-    const openedText = j.guardianMode === 'audio_only'
-      ? '仅音频守护已开启，画面分析和短片已暂停'
-      : '宝宝守护已开启，指示灯已全部熄灭';
-    toast(on ? openedText : '宝宝守护已关闭');
-    await refreshStatus();
-    return true;
-  }
-  return false;
+// 移动侦测开关
+async function setMotionDetection(on) {
+  const j = await api(`/api/motion?on=${on}`);
+  if (!j || !j.ok) return false;
+  toast(on ? '移动侦测已开启' : '移动侦测已关闭');
+  await refreshStatus();
+  return true;
 }
-$('babyOn').addEventListener('click', () => setBaby(true));
-$('babyOff').addEventListener('click', () => setBaby(false));
-$('lensOpen').addEventListener('click', () => setLensMode('normal'));
-$('lensCovered').addEventListener('click', () => setLensMode('audio_only'));
+$('motionOn').addEventListener('click', () => setMotionDetection(true));
+$('motionOff').addEventListener('click', () => setMotionDetection(false));
 
-async function setLensMode(mode) {
-  const closing = mode === 'audio_only';
-  $('lensOpen').disabled = true;
-  $('lensCovered').disabled = true;
-  const j = await api(`/api/baby?mode=${mode}`);
-  if (j?.ok) {
-    toast(closing
-      ? '已切换为镜头罩关闭；守护开启时仅监听哭声'
-      : '已切换为镜头开放；守护开启时恢复画面分析');
-    await refreshStatus();
-  } else {
-    toast('镜头罩状态更新失败');
-  }
-  $('lensOpen').disabled = false;
-  $('lensCovered').disabled = false;
-}
-
-$('guardianQuickToggle').addEventListener('click', async () => {
-  const button = $('guardianQuickToggle');
-  const turnOn = button.dataset.nextOn === 'true';
+$('motionQuickToggle').addEventListener('click', async () => {
+  const button = $('motionQuickToggle');
+  const turnOn = button.dataset.nextOn !== 'false';
   button.disabled = true;
-  button.textContent = turnOn ? '开启中…' : '关闭中…';
-  if (!await setBaby(turnOn)) {
-    button.disabled = false;
-    button.textContent = turnOn ? '开启守护' : '关闭守护';
-  }
+  if (!await setMotionDetection(turnOn)) button.disabled = false;
 });
 
-async function setPoseOption(parameter, enabled, message) {
-  const j = await api(`/api/baby?${parameter}=${enabled}`);
-  if (j?.ok) {
-    toast(message);
-    await refreshStatus();
-    return true;
-  }
-  toast('姿态设置更新失败');
-  return false;
-}
-
-$('poseOn').addEventListener('click', () =>
-  setPoseOption('pose', true, '睡姿影子分析已开启；默认不会通知'));
-$('poseOff').addEventListener('click', () =>
-  setPoseOption('pose', false, '睡姿分析已关闭，模型将释放'));
-$('poseDebugOn').addEventListener('click', () =>
-  setPoseOption('poseDebug', true, '仅在当前网页显示调试骨架'));
-$('poseDebugOff').addEventListener('click', () =>
-  setPoseOption('poseDebug', false, '调试骨架已隐藏'));
-$('poseProneOnly').addEventListener('click', () =>
-  setPoseOption('poseSideRisk', false, '风险范围：仅疑似俯卧'));
-$('poseIncludeSide').addEventListener('click', () =>
-  setPoseOption('poseSideRisk', true, '风险范围：疑似俯卧和侧卧'));
-$('faceVisibilityOn').addEventListener('click', () =>
-  setPoseOption('faceVisibility', true, '风险候选时将按需分析面部可见性'));
-$('faceVisibilityOff').addEventListener('click', () =>
-  setPoseOption('faceVisibility', false, '面部可见性模型已关闭'));
-$('poseNotifyOn').addEventListener('click', async () => {
-  if (!window.confirm(
-    '姿态识别是实验性 2D 关键点启发式，可能误报或漏报。\n\n' +
-    '检测到两人或成人证据时仍会硬性禁止通知。确定开启吗？'
-  )) return;
-  await setPoseOption('poseNotify', true, '实验性姿态通知已开启');
-});
-$('poseNotifyOff').addEventListener('click', () =>
-  setPoseOption('poseNotify', false, '已恢复为只记录的影子模式'));
-
-async function savePoseFeedback(value) {
-  const j = await api(`/api/pose-feedback?value=${value}`);
-  if (j?.ok) {
-    toast('反馈已保存在设备端，不会自动修改阈值');
-    await refreshStatus();
-  } else {
-    toast('尚无可反馈的姿态结果');
-  }
-}
-$('poseFeedbackCorrect').addEventListener('click', () => savePoseFeedback('correct'));
-$('poseFeedbackIncorrect').addEventListener('click', () => savePoseFeedback('incorrect'));
-
-// ===== 场景校准：只落盘统计值，不保存音视频 =====
-let latestGuardianStatus = {};
-function renderCalibration(calibration) {
-  const ambient = calibration?.ambient || {};
-  const adult = calibration?.adult || {};
-  const ambientCount = Number(ambient.sampleCount || 0);
-  const ambientTarget = Math.max(1, Number(ambient.targetSamples || 15));
-  const adultCount = Number(adult.sampleCount || 0);
-  const adultTarget = Math.max(1, Number(adult.targetSamples || 8));
-  $('ambientCalibrationProgress').style.width = ambient.state === 'complete'
-    ? '100%' : `${Math.min(100, ambientCount / ambientTarget * 100)}%`;
-  $('adultCalibrationProgress').style.width = adult.state === 'complete'
-    ? '100%' : `${Math.min(100, adultCount / adultTarget * 100)}%`;
-
-  $('ambientCalibrationStatus').textContent = ambient.state === 'running'
-    ? `请保持房间日常安静状态… ${ambientCount}/${ambientTarget}`
-    : ambient.state === 'complete'
-      ? `已校准 · 当前有效哭声阈值 ${Math.round(Number(ambient.effectiveThreshold || 0) * 100)}%`
-      : ambient.state === 'failed' ? '校准失败，可重新开始' : '尚未校准，使用默认底噪参考';
-
-  $('adultCalibrationStatus').textContent = latestGuardianStatus.lensCoverClosed === true
-    ? '镜头罩关闭，当前不能进行成人站位校准'
-    : adult.state === 'running'
-      ? (Number(adult.currentPersonCount || 0) === 1
-        ? `请保持常用站位… ${adultCount}/${adultTarget}`
-        : `请让画面中只保留 1 名成人… ${adultCount}/${adultTarget}`)
-      : adult.state === 'complete'
-        ? '已校准 · 成人体型只作为陪护证据'
-        : adult.state === 'failed' ? '校准失败，可重新开始' : '尚未校准，使用默认体型参考';
-
-  $('startAmbientCalibration').disabled = ambient.state === 'running' ||
-    latestGuardianStatus.guardianAudioEnabled !== true;
-  $('startAdultCalibration').disabled = adult.state === 'running' ||
-    latestGuardianStatus.guardianVisualEnabled !== true;
-}
-
-$('startAmbientCalibration').addEventListener('click', async () => {
-  if (!window.confirm('开始后请保持房间平时的安静状态约 15 秒。校准期间不触发哭声通知。')) return;
-  const j = await api('/api/calibration?action=ambient');
-  if (!j?.ok) toast('请先开启宝宝守护，并确认哭声模型已加载');
-  else { toast('底噪校准已开始'); renderCalibration(j); }
-});
-
-$('startAdultCalibration').addEventListener('click', async () => {
-  if (!window.confirm('请让画面中只有 1 名成人，站在平时最常出现的陪护位置约 16 秒。')) return;
-  const j = await api('/api/calibration?action=adult');
-  if (!j?.ok) toast('请先开启宝宝守护，并确认 NPU 已加载');
-  else { toast('成人站位校准已开始'); renderCalibration(j); }
-});
-
-$('cancelCalibration').addEventListener('click', async () => {
-  const j = await api('/api/calibration?action=cancel');
-  if (j?.ok) { toast('当前校准已取消'); renderCalibration(j); }
-});
-
-$('resetCalibration').addEventListener('click', async () => {
-  if (!window.confirm('恢复默认底噪和成人体型参考？')) return;
-  const j = await api('/api/calibration?action=reset');
-  if (j?.ok) { toast('已恢复默认参考'); renderCalibration(j); }
-});
+let latestStatus = {};
 
 // ===== Bark 多设备通知管理 =====
 async function loadBarkTargets() {
@@ -1483,7 +1580,7 @@ async function loadBarkTargets() {
         <button class="toggle-btn" data-bark-toggle="${keyAttr}" data-on="${t.enabled ? '0' : '1'}"
           style="${t.enabled ? '' : 'opacity:.55'}">${t.enabled ? '已启用' : '已停用'}</button>
         <button class="toggle-btn" data-bark-test="${keyAttr}">测试</button>
-        <button class="toggle-btn" data-bark-del="${keyAttr}" style="background:#7f1d1d;color:#fff">删</button>
+        <button class="toggle-btn danger" data-bark-del="${keyAttr}">删</button>
       </span>`;
     box.appendChild(row);
   }
@@ -1555,14 +1652,14 @@ $('roiSelect').addEventListener('click', () => {
 });
 
 $('jumpToRoi').addEventListener('click', () => {
-  $('babySettings').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('motionSettings').scrollIntoView({ behavior: 'smooth', block: 'start' });
   setTimeout(() => $('roiSelect').click(), 350);
 });
 
 $('roiCancel').addEventListener('click', () => { $('roiSection').style.display = 'none'; });
 
 $('roiFull').addEventListener('click', async () => {
-  await api('/api/baby?roi=full');
+  await api('/api/motion?roi=full');
   toast('已恢复全画面监测');
   refreshStatus();
 });
@@ -1570,7 +1667,7 @@ $('roiFull').addEventListener('click', async () => {
 $('roiSave').addEventListener('click', async () => {
   if (!roiDraft) { toast('请先在快照上拖出一个框'); return; }
   const [x, y, w, h] = roiDraft;
-  const j = await api(`/api/baby?roi=${x.toFixed(3)},${y.toFixed(3)},${w.toFixed(3)},${h.toFixed(3)}`);
+  const j = await api(`/api/motion?roi=${x.toFixed(3)},${y.toFixed(3)},${w.toFixed(3)},${h.toFixed(3)}`);
   if (j && j.ok) {
     toast('监测区域已保存');
     $('roiSection').style.display = 'none';
@@ -1622,171 +1719,98 @@ $('allOff').addEventListener('click', async () => {
   toast('全部灯已灭');
 });
 
+// ===== 屏幕节能：无活动超时熄屏 + 夜晚固定时段熄屏 =====
+let nightScreenEnabled = false;
+let personWakeEnabled = true;
+
+function applyNightScreenToggle() {
+  $('nightScreenToggle').classList.toggle('selected', nightScreenEnabled);
+  $('nightScreenToggle').textContent = nightScreenEnabled ? '已启用' : '启用';
+  $('nightScreenVal').textContent = nightScreenEnabled ? '开启' : '关闭';
+  $('nightScreenRange').style.display = nightScreenEnabled ? 'block' : 'none';
+}
+
+function applyPersonWakeToggle() {
+  $('personWakeToggle').classList.toggle('selected', personWakeEnabled);
+  $('personWakeToggle').textContent = personWakeEnabled ? '已开启' : '开启';
+  $('personWakeVal').textContent = personWakeEnabled ? '开启' : '关闭';
+}
+
+function updateScreenState(j) {
+  const on = j.screenOn;
+  $('screenStateVal').textContent = on === null || on === undefined ? '未知' : (on ? '点亮' : '熄灭');
+  const dayIdle = Number(j.screenDayIdleMinutes ?? j.dayIdleMinutes ?? j.screenIdleMinutes ?? j.idleMinutes ?? 0);
+  $('dayIdleVal').textContent = dayIdle > 0 ? `${dayIdle} 分钟` : '关闭';
+  const nightIdle = Number(j.screenNightIdleMinutes ?? j.nightIdleMinutes ?? 0);
+  $('nightIdleVal').textContent = nightIdle > 0 ? `${nightIdle} 分钟` : '整夜熄灭';
+  const nightActive = j.screenNightActive ?? j.nightActive ?? false;
+  $('nightScreenVal').textContent = nightScreenEnabled ? (nightActive ? '生效中' : '已启用') : '关闭';
+  $('screenNightStateVal').textContent = nightScreenEnabled
+    ? (nightActive ? '夜晚时段生效中' : `夜晚时段 ${j.screenNightStart ?? j.nightStart ?? ''}-${j.screenNightEnd ?? j.nightEnd ?? ''}`)
+    : '夜晚时段未启用';
+  if (personWakeEnabled) {
+    $('personWakeVal').textContent = j.screenPersonWakeActive === true ? '检测到人，常亮' : '已开启';
+  } else {
+    $('personWakeVal').textContent = '关闭';
+  }
+}
+
+async function loadScreenPolicy() {
+  const j = await api('/api/screen');
+  if (!j || !j.ok) return;
+  $('dayIdleMinutes').value = String(j.dayIdleMinutes ?? j.idleMinutes ?? 1);
+  $('nightIdleMinutes').value = String(j.nightIdleMinutes ?? 1);
+  nightScreenEnabled = j.nightEnabled === true;
+  personWakeEnabled = j.personWakeEnabled !== false;
+  if (j.nightStart) $('nightScreenStart').value = j.nightStart;
+  if (j.nightEnd) $('nightScreenEnd').value = j.nightEnd;
+  applyNightScreenToggle();
+  applyPersonWakeToggle();
+  updateScreenState(j);
+}
+
+$('nightScreenToggle').addEventListener('click', () => {
+  nightScreenEnabled = !nightScreenEnabled;
+  applyNightScreenToggle();
+});
+
+$('personWakeToggle').addEventListener('click', () => {
+  personWakeEnabled = !personWakeEnabled;
+  applyPersonWakeToggle();
+});
+
+$('screenSave').addEventListener('click', async () => {
+  const dayIdle = Math.max(0, Math.min(1440, parseInt($('dayIdleMinutes').value, 10) || 0));
+  const nightIdle = Math.max(0, Math.min(1440, parseInt($('nightIdleMinutes').value, 10) || 0));
+  const start = $('nightScreenStart').value || '22:00';
+  const end = $('nightScreenEnd').value || '06:00';
+  const params = new URLSearchParams({
+    dayIdleMinutes: String(dayIdle),
+    nightIdleMinutes: String(nightIdle),
+    nightEnabled: nightScreenEnabled ? 'true' : 'false',
+    nightStart: start,
+    nightEnd: end,
+    personWakeEnabled: personWakeEnabled ? 'true' : 'false'
+  });
+  const j = await api('/api/screen?' + params.toString());
+  if (j && j.ok) {
+    $('dayIdleMinutes').value = String(dayIdle);
+    $('nightIdleMinutes').value = String(nightIdle);
+    toast('屏幕节能设置已保存');
+    await loadScreenPolicy();
+  } else {
+    toast((j && j.error) || '保存失败');
+  }
+});
+loadScreenPolicy();
+
 // ===== 状态与自动恢复 =====
 let lastFrameCount = 0, lastStatusAt = Date.now();
-const yamnetLabels = {
-  0: '语音', 1: '儿童说话', 19: '哭泣/啜泣', 20: '婴儿哭声',
-  21: '呜咽', 22: '哀号'
-};
 function setSignal(cardId, valueId, text, state) {
   const card = $(cardId);
   card.classList.remove('ok', 'warn', 'alert', 'off');
   card.classList.add(state);
   $(valueId).textContent = text;
-}
-
-function renderCrySignal(j, unavailableNote) {
-  if (!j.cryModelLoaded) {
-    setSignal('crySignalCard', 'crySignalVal', '模型未加载', 'warn');
-    $('crySignalNote').textContent = unavailableNote;
-    return;
-  }
-  const cryPct = Math.round(Number(j.cryScore || 0) * 100);
-  const thresholdPct = Math.round(Number(j.cryThreshold || 0) * 100);
-  const rms = Number(j.cryAudioRms || 0).toFixed(3);
-  const topIndex = Number(j.cryTopClassIndex ?? -1);
-  const topName = yamnetLabels[topIndex] || (topIndex >= 0 ? `类别 #${topIndex}` : '安静');
-  setSignal(
-    'crySignalCard', 'crySignalVal',
-    j.babyCryActive ? `哭声事件中 · 当前 ${cryPct}%` : `哭声 ${cryPct}% / 阈值 ${thresholdPct}%`,
-    j.babyCryActive ? 'alert' : 'ok'
-  );
-  $('crySignalNote').textContent =
-    `音频能量 ${rms} · 当前最高 ${topName} · 约 0.49 秒重叠步进`;
-}
-
-const postureNames = {
-  unknown: '姿态不明确', supine: '疑似仰卧', side: '疑似侧卧', prone: '疑似俯卧'
-};
-const faceVisibilityNames = {
-  disabled: '面部分析关闭', idle: '面部模型待命', no_head_crop: '未能裁出头部',
-  visible: '面部可见', not_visible: '未确认面部可见', model_unavailable: '面部模型不可用'
-};
-
-function renderPoseSignal(j) {
-  const diagnostics = j.poseDiagnostics || {};
-  const minutes = Number(diagnostics.sampledMinuteCount || 0);
-  const samples = Number(diagnostics.sampleCount || 0);
-  const validPct = Number(diagnostics.validPosePercent || 0);
-  const correct = Number(diagnostics.correctFeedbackCount || 0);
-  const incorrect = Number(diagnostics.incorrectFeedbackCount || 0);
-  const rawName = postureNames[j.poseRawState] || '姿态不明确';
-  const stableName = postureNames[j.poseState] || '姿态不明确';
-
-  $('poseModeVal').textContent = j.poseAnalysisEnabled ? '开启' : '关闭';
-  $('poseDebugVal').textContent = j.poseDebugOverlayEnabled ? '显示' : '隐藏';
-  $('poseRiskVal').textContent = j.poseSideRiskEnabled ? '俯卧 + 侧卧' : '仅疑似俯卧';
-  $('faceVisibilityVal').textContent = j.faceVisibilityEnabled ? '风险时按需' : '关闭';
-  $('poseNotifyVal').textContent = j.poseNotificationsEnabled ? '开启 · 实验' : '关闭 · 影子模式';
-  $('poseOn').classList.toggle('selected', j.poseAnalysisEnabled === true);
-  $('poseOff').classList.toggle('selected', j.poseAnalysisEnabled !== true);
-  $('poseDebugOn').classList.toggle('selected', j.poseDebugOverlayEnabled === true);
-  $('poseDebugOff').classList.toggle('selected', j.poseDebugOverlayEnabled !== true);
-  $('poseProneOnly').classList.toggle('selected', j.poseSideRiskEnabled !== true);
-  $('poseIncludeSide').classList.toggle('selected', j.poseSideRiskEnabled === true);
-  $('faceVisibilityOn').classList.toggle('selected', j.faceVisibilityEnabled === true);
-  $('faceVisibilityOff').classList.toggle('selected', j.faceVisibilityEnabled !== true);
-  $('poseNotifyOn').classList.toggle('selected', j.poseNotificationsEnabled === true);
-  $('poseNotifyOff').classList.toggle('selected', j.poseNotificationsEnabled !== true);
-  $('poseDebugOn').disabled = j.poseAnalysisEnabled !== true;
-  $('poseNotifyOn').disabled = j.poseAnalysisEnabled !== true;
-
-  const feedbackReady = j.poseModelLoaded === true && Number(j.poseAnalyzedAt || 0) > 0;
-  $('poseFeedbackCorrect').disabled = !feedbackReady;
-  $('poseFeedbackIncorrect').disabled = !feedbackReady;
-  $('poseObservationHint').textContent =
-    `影子观察 ${minutes}/1440 分钟 · ${samples} 次分析 · 姿态有效 ${validPct.toFixed(1)}% · ` +
-    `反馈正确 ${correct} / 错误 ${incorrect}。发现两人或成人证据时始终不发送姿态通知。`;
-
-  if (!j.poseAnalysisEnabled) {
-    setSignal('poseSignalCard', 'poseStateVal', '未启用', 'off');
-    $('poseSignalNote').textContent = `已有 ${minutes} 分钟影子记录；开启后继续滚动统计`;
-  } else if (j.guardianMode !== 'normal') {
-    setSignal('poseSignalCard', 'poseStateVal', j.lensCoverClosed ? '镜头罩关闭 · 已暂停' : '等待正常守护', 'off');
-    $('poseSignalNote').textContent = '只在宝宝守护、镜头开放且软件隐私关闭时分析';
-  } else if (!j.poseModelAvailable) {
-    setSignal('poseSignalCard', 'poseStateVal', 'Pose 模型未安装', 'warn');
-    $('poseSignalNote').textContent = '设置已保留，模型安装后自动生效';
-  } else if (!j.poseModelLoaded) {
-    setSignal('poseSignalCard', 'poseStateVal', 'Pose 初始化中', 'warn');
-    $('poseSignalNote').textContent = '正在加载设备端模型';
-  } else {
-    const state = j.poseRiskCandidate ? 'alert' : (j.poseState === 'unknown' ? 'warn' : 'ok');
-    setSignal(
-      'poseSignalCard', 'poseStateVal',
-      `${stableName}${j.poseNotificationsEnabled ? ' · 实验通知' : ' · 仅记录'}`,
-      state
-    );
-    const faceText = faceVisibilityNames[j.faceVisibilityStatus] || '面部状态未知';
-    $('poseSignalNote').textContent =
-      `本帧 ${rawName} · 关键点 ${Math.round(Number(j.poseKeypointValidity || 0) * 100)}% · ` +
-      `${Number(j.poseInferenceMs || 0)} ms · ${faceText}`;
-  }
-  drawPoseOverlay(j);
-}
-
-function drawPoseOverlay(j) {
-  const canvas = $('poseOverlay');
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  if (width <= 0 || height <= 0) return;
-  const dpr = Math.max(1, window.devicePixelRatio || 1);
-  const pixelWidth = Math.round(width * dpr);
-  const pixelHeight = Math.round(height * dpr);
-  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-    canvas.width = pixelWidth;
-    canvas.height = pixelHeight;
-  }
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  if (!j.poseDebugOverlayEnabled || !j.poseModelLoaded || j.guardianMode !== 'normal') return;
-
-  // 摄像头源为 4:3；WebRTC 播放器在 16:9 容器中按 contain 留黑边。
-  const sourceAspect = 4 / 3;
-  let drawWidth = width, drawHeight = width / sourceAspect, offsetX = 0, offsetY = 0;
-  if (drawHeight > height) {
-    drawHeight = height;
-    drawWidth = height * sourceAspect;
-    offsetX = (width - drawWidth) / 2;
-  } else {
-    offsetY = (height - drawHeight) / 2;
-  }
-  const mapX = value => offsetX + Number(value || 0) * drawWidth;
-  const mapY = value => offsetY + Number(value || 0) * drawHeight;
-  const box = j.poseTargetBox || [];
-  if (box.length >= 4) {
-    ctx.strokeStyle = 'rgba(250, 204, 21, .9)';
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([6, 4]);
-    ctx.strokeRect(mapX(box[0]), mapY(box[1]), Number(box[2]) * drawWidth, Number(box[3]) * drawHeight);
-    ctx.setLineDash([]);
-  }
-
-  const points = j.poseKeypoints || [];
-  if (points.length < 51) return;
-  const valid = index => Number(points[index * 3 + 2] || 0) >= 0.35;
-  const skeleton = [
-    [15,13],[13,11],[16,14],[14,12],[11,12],[5,11],[6,12],[5,6],[5,7],
-    [6,8],[7,9],[8,10],[1,2],[0,1],[0,2],[1,3],[2,4],[3,5],[4,6]
-  ];
-  ctx.strokeStyle = 'rgba(74, 222, 128, .92)';
-  ctx.lineWidth = 2;
-  ctx.lineCap = 'round';
-  for (const [a, b] of skeleton) {
-    if (!valid(a) || !valid(b)) continue;
-    ctx.beginPath();
-    ctx.moveTo(mapX(points[a * 3]), mapY(points[a * 3 + 1]));
-    ctx.lineTo(mapX(points[b * 3]), mapY(points[b * 3 + 1]));
-    ctx.stroke();
-  }
-  ctx.fillStyle = 'rgba(147, 197, 253, .96)';
-  for (let index = 0; index < 17; index++) {
-    if (!valid(index)) continue;
-    ctx.beginPath();
-    ctx.arc(mapX(points[index * 3]), mapY(points[index * 3 + 1]), 3, 0, Math.PI * 2);
-    ctx.fill();
-  }
 }
 
 // 页面向下浏览时复用当前播放器节点做轻量悬浮窗，不重载 iframe 或重新拉流。
@@ -1802,7 +1826,6 @@ function updateFloatingVideo() {
   if (shouldFloat === videoIsFloating) return;
   videoIsFloating = shouldFloat;
   video.classList.toggle('is-floating', shouldFloat);
-  window.requestAnimationFrame(() => drawPoseOverlay(latestGuardianStatus || {}));
 }
 
 function scheduleFloatingVideoUpdate() {
@@ -1811,20 +1834,17 @@ function scheduleFloatingVideoUpdate() {
 }
 
 window.addEventListener('scroll', scheduleFloatingVideoUpdate, { passive: true });
-window.addEventListener('resize', () => {
-  scheduleFloatingVideoUpdate();
-  drawPoseOverlay(latestGuardianStatus || {});
-});
+window.addEventListener('resize', scheduleFloatingVideoUpdate);
 window.addEventListener('pageshow', scheduleFloatingVideoUpdate);
 scheduleFloatingVideoUpdate();
 
 let captureToggleBusy = false;
 $('captureToggle').addEventListener('click', async () => {
-  if (captureToggleBusy || !latestGuardianStatus) return;
+  if (captureToggleBusy || !latestStatus) return;
   captureToggleBusy = true;
   $('captureToggle').disabled = true;
   try {
-    const result = await api('/api/capture?on=' + (latestGuardianStatus.captureEnabled === false));
+    const result = await api('/api/capture?on=' + (latestStatus.captureEnabled === false));
     if (!result || !result.ok) toast('采集切换失败，请重试');
   } finally { captureToggleBusy = false; await refreshStatus(); }
 });
@@ -1835,10 +1855,9 @@ async function refreshStatus() {
   try {
     const j = await api('/api/status');
     if (!j) return;
-    latestGuardianStatus = j;
+    latestStatus = j;
     $('captureToggle').disabled = captureToggleBusy;
     $('captureToggle').textContent = j.captureEnabled === false ? '▶ 开启视频采集' : '⏸ 暂停视频采集';
-    renderCalibration(j.sceneCalibration || {});
     const now = Date.now();
     const elapsed = Math.max((now - lastStatusAt) / 1000, 0.1);
     const fps = lastFrameCount > 0 ? Math.max(0, (j.encodedFrames - lastFrameCount) / elapsed) : 0;
@@ -1856,144 +1875,70 @@ async function refreshStatus() {
     $('frameHealth').textContent = paused ? '视频采集已暂停' : (standby ? '待机，打开画面后唤醒' : (capturedAt > 0 ? (stale ? '设备画面可能卡住' : '设备画面正常') : '等待设备首帧'));
     $('frameHealth').classList.toggle('stale', stale);
     $('status').textContent =
-      `IP: ${j.ip} | 摄像头: ${j.cameraOn ? '开' : (paused ? '暂停' : (standby ? '待机' : '恢复中'))} | 运行: ${Math.floor(j.uptimeSeconds / 60)} 分钟`;
+      `IP: ${j.ip} | 摄像头: ${j.cameraOn ? '开' : (paused ? '暂停' : (standby ? '待机' : '恢复中'))} | 运行: ${Math.floor(j.uptimeSeconds / 60)} 分钟 | 可用: ${formatCapacity(j.freeStorageBytes)}`;
+    updateScreenState(j);
 
-    // 宝宝守护面板
-    $('babyModeVal').textContent = j.babyMonitorEnabled ? '开' : '关';
-    $('lensCoverVal').textContent = j.lensCoverClosed ? '关闭 · 仅音频' : '开放 · 画面与音频';
-    $('lensOpen').classList.toggle('selected', !j.lensCoverClosed);
-    $('lensCovered').classList.toggle('selected', j.lensCoverClosed === true);
-    $('babySensVal').textContent = ['低', '中', '高'][j.babySensitivity] || '中';
-    renderPoseSignal(j);
+    // 移动侦测面板
+    $('motionModeVal').textContent = j.motionDetectionEnabled ? '开' : '关';
+    $('motionSensVal').textContent = ['低', '中', '高'][j.motionSensitivity] || '中';
+    $('motionOn').classList.toggle('selected', j.motionDetectionEnabled === true);
+    $('motionOff').classList.toggle('selected', j.motionDetectionEnabled !== true);
     motionRoi = j.motionRoi || [0, 0, 1, 1];
     const fullMotionRoi = isFullRoi(motionRoi);
     $('motionRoiVal').textContent = fullMotionRoi
       ? '全画面'
       : `${Math.round(motionRoi[2] * 100)}% × ${Math.round(motionRoi[3] * 100)}% @ (${Math.round(motionRoi[0] * 100)},${Math.round(motionRoi[1] * 100)})`;
-    $('guardianRoiHint').textContent = j.lensCoverClosed
-      ? '实体镜头罩关闭：无法判断成人是否在场，仅按哭声模型结果守护，达到阈值时按安全侧通知。'
-      : (fullMotionRoi
-        ? 'NPU 不识别年龄。当前画面发现两人或成人体型证据时暂停通知；成人离开后，持续信号会自动重新评估。'
-        : '重点区域只限定动作检测。陪护仍按全画面判断；成人离开后，持续信号会自动重新评估。');
-    $('motionSignalNote').textContent = fullMotionRoi
-      ? '全画面：短时强动作 + 约 5 秒累计变化'
-      : '重点区域：短时强动作 + 约 5 秒累计变化';
-    const chip = $('guardianChip');
-    const quickToggle = $('guardianQuickToggle');
+    $('motionRoiHint').textContent = fullMotionRoi
+      ? '全画面动作检测；NPU 只补充人体数量上下文，不做身份判断。'
+      : '重点区域只限定动作检测范围。';
+    const chip = $('motionChip');
+    const quickToggle = $('motionQuickToggle');
     quickToggle.disabled = false;
-    quickToggle.dataset.nextOn = j.babyMonitorEnabled ? 'false' : 'true';
-    quickToggle.textContent = j.babyMonitorEnabled ? '关闭守护' : '开启守护';
-    quickToggle.classList.toggle('is-on', j.babyMonitorEnabled);
+    quickToggle.dataset.nextOn = j.motionDetectionEnabled ? 'false' : 'true';
+    quickToggle.textContent = j.motionDetectionEnabled ? '关闭侦测' : '开启侦测';
+    quickToggle.classList.toggle('is-on', j.motionDetectionEnabled);
     chip.classList.remove('alert', 'off');
-    const visualConfigEnabled = !j.lensCoverClosed && !j.privacy && j.captureEnabled !== false;
-    $('roiSelect').disabled = !visualConfigEnabled;
-    $('roiFull').disabled = !visualConfigEnabled;
-    $('jumpToRoi').disabled = !visualConfigEnabled;
-    $('testClipBtn').disabled = j.guardianMode !== 'normal';
-    if (!j.babyMonitorEnabled) {
+    const configEnabled = !j.privacy && j.captureEnabled !== false;
+    $('roiSelect').disabled = !configEnabled;
+    $('roiFull').disabled = !configEnabled;
+    $('jumpToRoi').disabled = !configEnabled;
+    $('testClipBtn').disabled = !j.motionDetectionEnabled;
+    if (!j.motionDetectionEnabled) {
       chip.textContent = '未启用';
       chip.classList.add('off');
       setSignal('npuSignalCard', 'npuPersonVal', '未启用', 'off');
       setSignal('motionSignalCard', 'motionSignalVal', '未启用', 'off');
-      setSignal('crySignalCard', 'crySignalVal', '未启用', 'off');
-      setSignal('guardianSignalCard', 'babyMotionVal', '守护已关闭', 'off');
-      $('npuSignalNote').textContent = j.lensCoverClosed
-        ? '镜头罩已关闭；开启守护后不分析画面'
-        : '只识别通用人体，不区分宝宝与成人';
-      $('motionSignalNote').textContent = j.lensCoverClosed
-        ? '镜头罩关闭；开启守护后不检测画面动作'
-        : (fullMotionRoi ? '全画面：短时强动作 + 累计变化' : '重点区域：短时强动作 + 累计变化');
-      $('crySignalNote').textContent = '开启后以约 0.49 秒步进重叠分析音频';
-      $('guardianSignalNote').textContent = j.lensCoverClosed
-        ? '开启后仅按哭声结果守护，无法判断成人陪护'
-        : '开启后按陪护状态决定是否推送';
-    } else if (j.privacy) {
-      chip.textContent = '隐私模式暂停';
+      $('npuSignalNote').textContent = '开启移动侦测后每 2 秒分析一帧人体';
+    } else if (j.privacy || j.captureEnabled === false) {
+      const reason = j.privacy ? '隐私模式暂停画面与动作检测' : '视频采集暂停，动作检测待命';
+      chip.textContent = j.privacy ? '隐私模式暂停' : '采集已暂停';
       chip.classList.add('off');
-      setSignal('npuSignalCard', 'npuPersonVal', '摄像头已暂停', 'off');
-      setSignal('motionSignalCard', 'motionSignalVal', '画面已暂停', 'off');
-      setSignal('crySignalCard', 'crySignalVal', '音频已暂停', 'off');
-      setSignal('guardianSignalCard', 'babyMotionVal', '隐私模式暂停', 'off');
-      $('npuSignalNote').textContent = '隐私模式不采集画面';
-      $('crySignalNote').textContent = '隐私模式不采集声音';
-      $('guardianSignalNote').textContent = '关闭隐私模式后自动恢复';
-    } else if (j.guardianMode === 'audio_only') {
-      const alerting = j.babyCryActive === true;
-      chip.textContent = alerting ? '仅音频 · 需要关注' : '仅音频守护';
-      chip.classList.toggle('alert', alerting);
-      setSignal('npuSignalCard', 'npuPersonVal', j.captureEnabled === false ? '视频采集已暂停' : '实体镜头罩关闭', 'off');
-      $('npuSignalNote').textContent = 'NPU 已暂停，不判断人数或成人陪护';
-      setSignal('motionSignalCard', 'motionSignalVal', '画面动作已暂停', 'off');
-      $('motionSignalNote').textContent = '不采集动作证据，也不生成画面短片';
-      renderCrySignal(j, '仅音频守护依赖哭声模型，请检查模型与麦克风');
-      setSignal(
-        'guardianSignalCard', 'babyMotionVal',
-        alerting ? '疑似哭声，需要关注' : '仅音频 · 通知已武装',
-        alerting ? 'alert' : 'warn'
-      );
-      $('guardianSignalNote').textContent =
-        '画面分析暂停时无法确认成人是否在场；哭声达到阈值会按安全侧通知';
+      setSignal('npuSignalCard', 'npuPersonVal', reason, 'off');
+      $('npuSignalNote').textContent = reason;
+      setSignal('motionSignalCard', 'motionSignalVal', reason, 'off');
     } else {
-      const poseAlerting = j.poseNotificationsEnabled === true && j.poseRiskCandidate === true;
-      const alerting = j.babyCryActive || j.babyMotionActive || poseAlerting;
-      const supervised = j.notificationsArmed === false;
-      const confirmedSupervised = j.supervisionState === 'caregiver_present';
-      const caregiverNow = j.caregiverEvidenceNow === true;
-      if (alerting && !supervised) {
-        chip.textContent = '需要关注';
-        chip.classList.add('alert');
-      } else if (supervised) {
-        chip.textContent = alerting
-          ? '检测到成人 · 已记录动静'
-          : (confirmedSupervised ? '有人陪护' : '检测到成人 · 通知暂停');
-      } else {
-        chip.textContent = '未确认成人 · 已武装';
-      }
-
+      const alerting = j.motionActive === true;
+      chip.textContent = alerting ? '需要关注' : '侦测中';
+      chip.classList.toggle('alert', alerting);
+      const count = Number(j.personCount || 0);
       if (!j.npuModelLoaded) {
         setSignal('npuSignalCard', 'npuPersonVal', '模型未加载', 'warn');
-        $('npuSignalNote').textContent = '视觉不可用，通知按安全侧保持开启';
-      } else if (Number(j.personCount || 0) > 0) {
-        const count = Number(j.personCount || 0);
-        const adultLike = Number(j.adultLikePersonCount || 0);
-        const peopleText = adultLike > 0
-          ? `当前检出 ${count} 人 · 成人体型候选`
-          : `当前检出 ${count} 人`;
-        setSignal('npuSignalCard', 'npuPersonVal', peopleText, supervised ? 'ok' : 'warn');
+        $('npuSignalNote').textContent = 'NPU 模型不可用，动作检测仍会继续';
+      } else if (count > 0) {
+        setSignal('npuSignalCard', 'npuPersonVal', `当前检出 ${count} 人`, 'ok');
         $('npuSignalNote').textContent =
-          `成人体型证据 ${adultLike} · 最高人体匹配 ${Math.round(j.personConfidence * 100)}%`;
+          `最高人体匹配 ${Math.round(Number(j.personConfidence || 0) * 100)}% · 每 2 秒更新`;
       } else {
         setSignal('npuSignalCard', 'npuPersonVal', '本帧未检出人体', 'warn');
-        $('npuSignalNote').textContent = '遮挡或睡姿可能漏检，不会因此关闭通知';
+        $('npuSignalNote').textContent = '只识别通用人体，不区分身份';
       }
-
       setSignal(
         'motionSignalCard', 'motionSignalVal',
-        j.babyMotionActive ? '检测到持续动作' : '动作监测中',
-        j.babyMotionActive ? 'alert' : 'ok'
+        alerting ? '检测到持续动作' : '动作监测中',
+        alerting ? 'alert' : 'ok'
       );
-      renderCrySignal(j, '动作检测仍会继续运行');
-
-      let guardianText, guardianState, guardianNote;
-      if (supervised) {
-        guardianText = caregiverNow ? '检测到成人，暂停推送' : '有人陪护，暂停推送';
-        guardianState = 'ok';
-        guardianNote = caregiverNow
-          ? '当前成人证据即时抑制通知；动作和哭声仍在本地记录'
-          : '陪护者离开约 20 秒后恢复；持续中的哭声或动作会自动重新评估';
-      } else {
-        guardianText = alerting ? '未检测到成人，需要关注' : '未检测到明确成人，通知已武装';
-        guardianState = alerting ? 'alert' : 'warn';
-        guardianNote = 'NPU 不确认宝宝身份；未检测到成人时，动作或哭声达到阈值即通知';
-      }
-      setSignal('guardianSignalCard', 'babyMotionVal', guardianText, guardianState);
-      $('guardianSignalNote').textContent = guardianNote;
     }
-    $('babySettingsHint').textContent = j.lensCoverClosed
-      ? '镜头罩关闭时只保留哭声检测，不分析人数和动作，也不生成画面短片。'
-      : '重点区域仅限定动作检测；正常守护的成人陪护判断仍使用完整画面。事件短片保存在设备端，可逐条删除。';
   } catch (_) {
-    drawPoseOverlay({});
     $('liveBadge').textContent = '● 设备已断开';
     $('liveBadge').classList.add('off');
     $('status').textContent = '设备连接中断，正在重试…';
@@ -2001,17 +1946,17 @@ async function refreshStatus() {
     statusRequestInFlight = false;
   }
 }
-refreshStatus();
-setInterval(() => { if (!document.hidden) refreshStatus(); }, 2000);
-loadGuardianEvents();
-setInterval(() => { if (!document.hidden) loadGuardianEvents(); }, 5000);
-loadHealth();
-setInterval(() => { if (!document.hidden) loadHealth(); }, 30_000);
+if (apiToken) {
+  $('appWrap').style.display = 'block';
+  if (apiUsername === 'admin') $('defaultPwWarning').style.display = 'block';
+  startApp();
+} else {
+  showLogin();
+}
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
+  if (document.hidden || !apiToken) return;
   refreshStatus();
-  loadGuardianEvents();
-  loadHealth();
+  loadEvents();
 });
 </script>
 </body>

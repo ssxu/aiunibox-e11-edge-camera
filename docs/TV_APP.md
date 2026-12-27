@@ -1,4 +1,4 @@
-# 宝宝监控 · Android TV
+# Android TV 接收端
 
 独立电视接收端，包名 `org.e11camera.tv`，与摄像头端 APK 分开安装。
 最低 Android 6.0，1.1.0 起内置原生 WebRTC SDK，直接使用 WHEP 协商及原生视频解码，不依赖系统 WebView。

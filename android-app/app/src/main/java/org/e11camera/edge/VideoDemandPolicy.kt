@@ -12,7 +12,7 @@ class VideoDemandPolicy(
     data class Input(
         val captureEnabled: Boolean,
         val privacy: Boolean,
-        val visualGuardian: Boolean,
+        val motionMonitoring: Boolean,
         val watching: Boolean,
         val preview: Boolean = false
     )
@@ -35,13 +35,13 @@ class VideoDemandPolicy(
         external.entries.removeAll { it.value <= nowMs }
         if (input.privacy) return Mode.PRIVACY_PAUSED
         if (!input.captureEnabled) return Mode.MANUAL_PAUSED
-        return if (input.visualGuardian || input.watching || input.preview || requests.isNotEmpty() ||
+        return if (input.motionMonitoring || input.watching || input.preview || requests.isNotEmpty() ||
             external.isNotEmpty() || nowMs < idleUntilMs) Mode.ACTIVE else Mode.STANDBY
     }
 
     /** Only schedules lease/grace expiry; persistent consumers use event callbacks. */
     fun nextCheckAt(input: Input, nowMs: Long): Long? {
-        if (!input.captureEnabled || input.privacy || input.visualGuardian || input.watching ||
+        if (!input.captureEnabled || input.privacy || input.motionMonitoring || input.watching ||
             input.preview || requests.isNotEmpty()) return null
         return (external.values + listOf(idleUntilMs)).filter { it > nowMs }.minOrNull()
     }

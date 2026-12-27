@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -49,3 +50,36 @@ class E11DataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ConfigEntryAuthFailed(str(err)) from err
         except (E11ConnectionError, E11ApiError) as err:
             raise UpdateFailed(str(err)) from err
+
+
+class E11AuxDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """Poll configuration-style endpoints that are not part of /api/status.
+
+    These endpoints are cheap (no SMB traffic, cached sizes) so a slower
+    interval is enough for retention days and vision class selection.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        client: E11ApiClient,
+    ) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=f"{DOMAIN}_{entry.entry_id}_aux",
+            update_interval=timedelta(seconds=30),
+            config_entry=entry,
+        )
+        self.client = client
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        try:
+            storage = await self.client.async_storage()
+            vision = await self.client.async_vision()
+        except E11AuthenticationError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except (E11ConnectionError, E11ApiError) as err:
+            raise UpdateFailed(str(err)) from err
+        return {"storage": storage, "vision": vision}

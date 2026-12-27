@@ -26,14 +26,14 @@ class VideoDemandPolicyTest {
     }
     @Test fun `manual pause and privacy override every type of demand`() {
         val p = VideoDemandPolicy(); p.acquire(0); p.renewExternal("media", true, 0)
-        val all = enabled.copy(visualGuardian = true, watching = true, preview = true)
+        val all = enabled.copy(motionMonitoring = true, watching = true, preview = true)
         assertEquals(VideoDemandPolicy.Mode.MANUAL_PAUSED, p.mode(all.copy(captureEnabled = false), 1))
         assertEquals(VideoDemandPolicy.Mode.PRIVACY_PAUSED, p.mode(all.copy(privacy = true), 1))
         assertNull(p.nextCheckAt(all.copy(privacy = true), 1))
     }
-    @Test fun `visual guardian and preview prevent standby but audio only does not`() {
+    @Test fun `motion monitoring and preview prevent standby`() {
         val p = VideoDemandPolicy()
-        assertEquals(VideoDemandPolicy.Mode.ACTIVE, p.mode(enabled.copy(visualGuardian = true), 40_000))
+        assertEquals(VideoDemandPolicy.Mode.ACTIVE, p.mode(enabled.copy(motionMonitoring = true), 40_000))
         assertEquals(VideoDemandPolicy.Mode.ACTIVE, p.mode(enabled.copy(preview = true), 40_000))
         assertEquals(VideoDemandPolicy.Mode.ACTIVE, p.mode(enabled.copy(watching = true), 40_000))
         assertEquals(VideoDemandPolicy.Mode.STANDBY, p.mode(enabled, 40_000))

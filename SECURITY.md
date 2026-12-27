@@ -4,7 +4,10 @@
 
 ## 默认安全边界
 
-- HTTP API 支持 Bearer Token；同源 HLS `/media/cam/` 与 RTSP/WebRTC 仍需单独配置身份认证。
+- 控制页默认用户名密码 `admin/admin`，首次部署后应尽快在网页「修改密码」中更改。
+- 登录用用户名密码换取 Bearer Token；改密轮换设备密钥，使所有已签发 Token 立即失效。
+- 视频流（RTSP / HLS / WebRTC）通过 MediaMTX `authMethod: http` 回调应用鉴权，与控制页
+  共用同一套用户名密码；浏览器 HLS 经同源代理 + HttpOnly cookie 自动注入鉴权头。
 - HTTP API 包含云台、灯光、IR-CUT 和隐私模式等会改变设备状态的操作。
 - 项目只应运行在可信局域网，或通过由用户管理的可信 VPN 访问。
 - 不要通过路由器端口转发、反向代理或公网 IP 直接暴露 8080、8554、8889。
@@ -14,7 +17,8 @@
 
 ## 已采取的措施
 
-- 支持从 root-only 文件读取 API Token，并使用常量时间比较校验 Bearer Token。
+- 凭证以 PBKDF2 加盐哈希存储在应用私有目录，不存明文；Token 用 HMAC-SHA256 无状态签发。
+- 内部端点（`/api/media-auth`、`/api/stream-demand`、`/api/runtime-health`）仅本机可访问。
 - API 只接受白名单中的 LED 节点名，避免把用户输入拼接为任意 root shell 路径。
 - 电机步数、速度和灯光亮度都在应用内限制范围。
 - 会导致样机电机持续励磁的硬件复位 API 已禁用。
@@ -23,7 +27,6 @@
 
 ## 仍需完成
 
-- RTSP/WebRTC 访问认证
 - TLS 终止或由可信 VPN 提供传输保护
 - root 命令进一步收敛到最小权限的本地代理
 - 依赖和发布产物的自动化安全扫描
